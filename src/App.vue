@@ -4,6 +4,7 @@ import AppSidebar from './components/AppSidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import ActionDialog from './components/ActionDialog.vue'
 import LoginPanel from './components/LoginPanel.vue'
+import TrendModule from './modules/trend/TrendModule.vue'
 import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
 import ArchiveModule from './modules/archive/ArchiveModule.vue'
@@ -24,7 +25,7 @@ import { fetchPending } from './services/automationApi.js'
 
 const SESSION_KEY = 'goofish_session'
 
-const currentTab = ref('archive')
+const currentTab = ref('trend')
 const actionOpen = ref(false)
 const actionPreset = ref({})
 provide('selectTab', (tab) => {
@@ -166,8 +167,14 @@ onMounted(() => {
           @close="actionOpen = false"
           @saved="actionOpen = false"
         />
+        <TrendModule
+          v-if="currentTab === 'trend'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
         <VitalityModule
-          v-if="currentTab === 'vitality'"
+          v-else-if="currentTab === 'vitality'"
           :config="config"
           :session="session"
           :on-session="onSession"
