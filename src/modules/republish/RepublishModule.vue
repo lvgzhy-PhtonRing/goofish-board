@@ -30,7 +30,6 @@ const isLoading = ref(true)
 const pageError = ref('')
 const actionKey = ref('')
 const tick = ref(Date.now())
-const skipped = ref(new Set())
 const checklist = ref({})
 const repostDialogOpen = ref(false)
 const repostTarget = ref(null)
@@ -47,9 +46,7 @@ const manualItems = ref([])
 let clockTimer
 let toastTimer
 
-const topQueue = computed(() =>
-  (dashboard.value?.queue || []).filter((item) => !skipped.value.has(item.itemId)).slice(0, 4),
-)
+const topQueue = computed(() => (dashboard.value?.queue || []).slice(0, 4))
 const dataStatus = computed(() => dashboard.value?.data_status)
 const poolIsFull = computed(() => {
   if (!dashboard.value) return false
@@ -263,7 +260,6 @@ async function runAction(key, action, success) {
   try {
     await action()
     toast(success)
-    skipped.value = new Set()
     await loadDashboard()
     return true
   } catch (error) {
@@ -286,8 +282,14 @@ function setChecklist(itemId, key, value) {
   }
 }
 
-function skipItem(itemId) {
-  skipped.value = new Set([...skipped.value, itemId])
+async function skipItem(itemId) {
+  try {
+    await store.skipItem(itemId)
+    await loadDashboard()
+    toast('今天不再显示该商品')
+  } catch (err) {
+    toast(err?.message || '跳过失败', 'danger')
+  }
 }
 
 function formatDate(value) {

@@ -850,6 +850,22 @@ describe('cancelItem', () => {
   })
 })
 
+describe('skipItem', () => {
+  it('hides the queue row for the same day and restores next day', async () => {
+    const { store } = setup(NOW, [makeItem('skip-item', NOW)])
+    await store.getDashboard(NOW)
+    expect((await store.getDashboard(NOW)).queue.map((row) => row.itemId)).toContain('skip-item')
+
+    await store.skipItem('skip-item', NOW)
+
+    const sameDay = await store.getDashboard(new Date(NOW.getTime() + 60_000))
+    expect(sameDay.queue.map((row) => row.itemId)).not.toContain('skip-item')
+
+    const nextDay = await store.getDashboard(new Date(NOW.getTime() + 86_400_000))
+    expect(nextDay.queue.map((row) => row.itemId)).toContain('skip-item')
+  })
+})
+
 describe('optimistic lock', () => {
   it('retries revision conflicts and persists exactly once', async () => {
     const backend = conflictingBackend(2)

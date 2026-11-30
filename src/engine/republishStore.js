@@ -6,6 +6,7 @@ import {
   diagnoseItems,
   emptyDiagnosis,
   formatIso,
+  formatLocalDay,
   parseDateTime,
   parseVitalityCache,
 } from './republish.js'
@@ -107,6 +108,7 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       lastDiagnosis: item.advice ?? prev.lastDiagnosis ?? '',
       protectionReason: protectionReason !== undefined ? protectionReason : prev.protectionReason ?? null,
       overLimit: overLimit !== undefined ? Boolean(overLimit) : Boolean(prev.overLimit),
+      skippedDay: prev.skippedDay ?? null,
       dataUpdatedAt: formatIso(now),
       picUrl: item.picUrl ?? prev.picUrl ?? '',
     }
@@ -401,8 +403,9 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       diagnosed.observed.filter((row) => now.getDay() === 0 && low !== null && row.ctr7d >= low).map((row) => row.itemId),
     )
 
+    const today = formatLocalDay(now)
     const queue = stored
-      .filter((row) => row.status === 'QUEUING')
+      .filter((row) => row.status === 'QUEUING' && row.skippedDay !== today)
       .map((row) => apiRow(row, { recovered: recoveredIds.has(row.itemId) }))
     // 排队展示顺序按重发更新指数（权重）降序；成员仍由分层规则决定
     queue.sort((a, b) => {
@@ -979,6 +982,17 @@ export function createRepublishStore({ readState, writeState, readVitality, read
     return recordRepost(itemId, newItemId, options, now)
   }
 
+  async function skipItem(itemId, now = new Date()) {
+    const day = formatLocalDay(now)
+    return mutate(async (state) => {
+      const row = state.pool[itemId]
+      if (!row) throw new RepublishError('INVALID_STATE', '该商品不在看板中。')
+      row.skippedDay = day
+      row.dataUpdatedAt = formatIso(now)
+      return apiRow(row)
+    })
+  }
+
   async function cancelItem(itemId, now = new Date()) {
     if (now.getDay() !== 0) {
       throw new RepublishError('REVIEW_DAY_ONLY', '数据回升复核只在星期日开放移出操作。')
@@ -1022,6 +1036,7 @@ export function createRepublishStore({ readState, writeState, readVitality, read
     manualOffline,
     removeOffline,
     confirmRepost,
+    skipItem,
     cancelItem,
   }
 }

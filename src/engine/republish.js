@@ -472,6 +472,7 @@ export function apiRow(row, { recovered = false } = {}) {
     advice: row.lastDiagnosis || '',
     metricsMissing: ['WAITING_NEW_LISTING_DATA', 'METRICS_INCOMPLETE'].includes(row.protectionReason),
     overLimit: Boolean(row.overLimit),
+    skippedDay: row.skippedDay || null,
     recovered,
     picUrl: row.picUrl || '',
   }
