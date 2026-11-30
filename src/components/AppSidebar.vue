@@ -11,6 +11,8 @@ const items = [
   { id: 'shop', name: '全店数据', icon: 'fa-solid fa-chart-line' },
   { id: 'vitality', name: '商品活力', icon: 'fa-solid fa-chart-simple' },
   { id: 'republish', name: '重发看板', icon: 'fa-solid fa-rotate' },
+  { id: 'promo', name: '促销管理', icon: 'fa-solid fa-bullhorn' },
+  { id: 'analysis', name: '分析中心', icon: 'fa-solid fa-chart-pie' },
   { id: 'archive', name: '店铺动态', icon: 'fa-solid fa-clock-rotate-left' },
   { id: 'data', name: '数据中心', icon: 'fa-solid fa-database' },
 ]

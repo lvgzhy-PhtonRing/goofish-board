@@ -182,6 +182,62 @@ export async function fetchSnapshotSeries(config, session, onSession, limit = 30
   return Array.isArray(rows) ? rows : []
 }
 
+export async function fetchPromoStats(config, session, onSession, limit = 1000) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_promo_item_stats?order=date_start.desc,item_id.asc&limit=${limit}&select=item_id,date_start,date_end,spend,exposure,clicks,gmv,raw`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
+export async function fetchPromotions(config, session, onSession, type) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_promotions?type=eq.${encodeURIComponent(type)}&order=start_at.desc&select=*`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
+export async function createPromotion(config, session, payload, onSession) {
+  const ownerId = session?.user?.id
+  if (!ownerId) throw new Error('未登录，无法新建促销')
+  const rows = await rest(
+    config,
+    session,
+    'goofish_promotions',
+    { method: 'POST', body: JSON.stringify([{ owner_id: ownerId, ...payload }]) },
+    onSession,
+  )
+  return rows?.[0] || null
+}
+
+export async function updatePromotion(config, session, id, patch, onSession) {
+  return rest(
+    config,
+    session,
+    `goofish_promotions?id=eq.${encodeURIComponent(String(id || ''))}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+    onSession,
+  )
+}
+
+export async function fetchPromoFees(config, session, onSession) {
+  const rows = await rest(
+    config,
+    session,
+    'goofish_promo_fees?order=order_id.desc&select=*&limit=500',
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
 export async function fetchSnapshots(config, session, onSession, limit = 30) {
   const rows = await rest(
     config,

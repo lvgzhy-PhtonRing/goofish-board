@@ -1,0 +1,255 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import {
+  fetchEvents,
+  fetchPromotions,
+  fetchSnapshotSeries,
+} from '../../services/automationApi.js'
+import { loadRow } from '../../services/supabaseClient.js'
+import { compare, METRICS } from '../../engine/attribution.js'
+
+const props = defineProps({
+  config: { type: Object, required: true },
+  session: { type: Object, default: null },
+  onSession: { type: Function, default: null },
+})
+
+const loading = ref(true)
+const error = ref('')
+const results = ref([])
+const expanded = ref('')
+const keyword = ref('')
+
+const METRIC_LABELS = {
+  exposure: '曝光次数',
+  exposurePeople: '曝光人数',
+  viewCount: '浏览次数',
+  viewPeople: '浏览人数',
+  inquiry: '询单人数',
+}
+
+const STATUS_TEXT = {
+  comparable: '可对比',
+  waiting: '等待数据',
+  mixed: '混合影响',
+  missing: '缺数据',
+}
+
+const STATUS_TONE = {
+  comparable: 'bg-emerald-50 text-emerald-700',
+  waiting: 'bg-amber-50 text-amber-800',
+  mixed: 'bg-violet-50 text-violet-700',
+  missing: 'bg-gray-100 text-gray-500',
+}
+
+const TYPE_LABELS = {
+  price_change: '降价',
+  edit: '编辑',
+  repost: '重发',
+  offline: '下架',
+  sold: '售出',
+}
+
+const filtered = computed(() => {
+  const text = keyword.value.trim().toLowerCase()
+  if (!text) return results.value
+  return results.value.filter((row) => {
+    const id = String(row.action.itemId || '')
+    const title = String(row.title || '').toLowerCase()
+    return id.includes(text) || title.includes(text)
+  })
+})
+
+const summary = computed(() => {
+  const counts = { comparable: 0, waiting: 0, mixed: 0, missing: 0 }
+  for (const row of results.value) counts[row.result.status] = (counts[row.result.status] || 0) + 1
+  return counts
+})
+
+function formatPercent(value) {
+  return value === null || value === undefined ? '—' : `${(Number(value) * 100).toFixed(1)}%`
+}
+
+function formatNumber(value) {
+  return value === null || value === undefined ? '—' : String(Math.round(Number(value)))
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [snaps, events, promos, vitality] = await Promise.all([
+      fetchSnapshotSeries(props.config, props.session, props.onSession || undefined).catch(() => []),
+      fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
+      fetchPromotions(props.config, props.session, props.onSession || undefined, 'wuyoumai').catch(() => []),
+      loadRow(props.config, 'goofish_vitality', props.session, {
+        onSession: props.onSession || undefined,
+      }).catch(() => ({ payload: null })),
+    ])
+
+    const snapshotRows = (snaps || []).map((snap) => ({
+      windowStart: snap.window_start,
+      windowEnd: snap.window_end,
+      rows: Array.isArray(snap.payload?.rows) ? snap.payload.rows : [],
+      deletedAt: null,
+    }))
+
+    const actions = (events || [])
+      .filter((event) => ['price_change', 'edit', 'repost'].includes(event.type))
+      .filter((event) => event.status !== 'revoked')
+      .map((event) => ({
+        itemId: String(event.item_id || ''),
+        occurredAt: event.occurred_at,
+        type: event.type,
+        id: event.id,
+      }))
+      .filter((event) => event.itemId && event.occurredAt)
+
+    const itemList = Array.isArray(vitality?.payload?.vitality) ? vitality.payload.vitality : []
+    const itemById = new Map(itemList.map((item) => [String(item.itemId), item]))
+    const promoList = (promos || []).map((promo) => ({
+      item_ids: promo.item_ids || [],
+      start_at: promo.start_at,
+      end_at: promo.end_at,
+    }))
+
+    results.value = actions
+      .map((action) => {
+        const result = compare({
+          action,
+          snapshots: snapshotRows,
+          allActions: actions,
+          promotions: promoList,
+          items: itemList,
+          today: new Date(),
+        })
+        return {
+          action,
+          result,
+          title: String(itemById.get(action.itemId)?.title || ''),
+        }
+      })
+      .sort((a, b) => String(b.action.occurredAt).localeCompare(String(a.action.occurredAt)))
+  } catch (err) {
+    error.value = err?.message || '读取分析数据失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function toggle(row) {
+  const key = row.action.id || `${row.action.itemId}-${row.action.occurredAt}`
+  expanded.value = expanded.value === key ? '' : key
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="mx-auto w-full max-w-[1440px] space-y-5 pb-10">
+    <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+      <div>
+        <div class="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-gray-400">
+          <span class="h-2 w-2 rounded-full bg-primary"></span>分析
+        </div>
+        <h1 class="text-2xl font-black tracking-tight text-gray-900">分析中心</h1>
+        <p class="mt-1 max-w-3xl text-sm text-gray-500">
+          我做的动作有没有用？结果为相关性参考，已做对照校正。
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <input v-model="keyword" class="apple-input w-52" type="search" placeholder="搜索商品 ID / 标题" />
+        <button class="btn btn-outline" :disabled="loading" @click="load">
+          <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
+        </button>
+      </div>
+    </header>
+
+    <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-danger">{{ error }}</p>
+
+    <section class="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div v-for="key in ['comparable', 'waiting', 'mixed', 'missing']" :key="key" class="apple-card p-4">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-gray-500">{{ STATUS_TEXT[key] }}</p>
+        <p class="mt-2 text-3xl font-black tabular-nums text-gray-900">{{ summary[key] || 0 }}</p>
+      </div>
+    </section>
+
+    <section class="apple-card">
+      <p class="text-sm font-bold text-gray-800">动作对比</p>
+      <p class="mt-1 text-xs text-gray-400">范围：降价 / 编辑 / 重发。少于 5 件对照时只显示原始前后值。</p>
+      <div class="mt-3 overflow-x-auto">
+        <table class="apple-table">
+          <thead>
+            <tr>
+              <th>类型</th>
+              <th>商品</th>
+              <th>动作时间</th>
+              <th>状态</th>
+              <th>曝光基线</th>
+              <th>曝光效果</th>
+              <th>增量</th>
+              <th>提升</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="row in filtered" :key="row.action.id || `${row.action.itemId}-${row.action.occurredAt}`">
+              <tr>
+                <td>{{ TYPE_LABELS[row.action.type] || row.action.type }}</td>
+                <td class="max-w-[240px] truncate" :title="row.title || row.action.itemId">
+                  {{ row.title || row.action.itemId }}
+                </td>
+                <td>{{ String(row.action.occurredAt || '').slice(0, 16).replace('T', ' ') }}</td>
+                <td>
+                  <span class="rounded px-2 py-0.5 text-[10px] font-bold" :class="STATUS_TONE[row.result.status]">
+                    {{ STATUS_TEXT[row.result.status] }}
+                  </span>
+                  <span v-if="row.result.lowControl" class="ml-1 text-[10px] text-gray-400">对照不足</span>
+                </td>
+                <td>{{ formatNumber(row.result.metrics?.exposure?.base) }}</td>
+                <td>{{ formatNumber(row.result.metrics?.exposure?.effect) }}</td>
+                <td>{{ formatNumber(row.result.metrics?.exposure?.delta) }}</td>
+                <td>{{ formatPercent(row.result.metrics?.exposure?.lift) }}</td>
+                <td>
+                  <button class="btn btn-outline btn-xs" @click="toggle(row)">详情</button>
+                </td>
+              </tr>
+              <tr v-if="expanded === (row.action.id || `${row.action.itemId}-${row.action.occurredAt}`)">
+                <td colspan="9" class="bg-gray-50">
+                  <table class="apple-table">
+                    <thead>
+                      <tr>
+                        <th>指标</th>
+                        <th>基线</th>
+                        <th>效果</th>
+                        <th>预期</th>
+                        <th>增量</th>
+                        <th>提升</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="key in METRICS" :key="key">
+                        <td>{{ METRIC_LABELS[key] }}</td>
+                        <td>{{ formatNumber(row.result.metrics?.[key]?.base) }}</td>
+                        <td>{{ formatNumber(row.result.metrics?.[key]?.effect) }}</td>
+                        <td>{{ formatNumber(row.result.metrics?.[key]?.expected) }}</td>
+                        <td>{{ formatNumber(row.result.metrics?.[key]?.delta) }}</td>
+                        <td>{{ formatPercent(row.result.metrics?.[key]?.lift) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <p class="mt-2 text-[11px] text-gray-400">对照商品：{{ (row.result.controlIds || []).length }} 件</p>
+                </td>
+              </tr>
+            </template>
+            <tr v-if="!filtered.length">
+              <td colspan="9" class="py-8 text-center text-sm text-gray-400">暂无可分析的动作</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="text-center text-[11px] text-gray-400">结果为相关性参考；促销与重发的专项评估将在后续版本补充。</p>
+  </div>
+</template>

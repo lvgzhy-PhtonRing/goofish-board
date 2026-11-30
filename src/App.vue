@@ -9,6 +9,8 @@ import RepublishModule from './modules/republish/RepublishModule.vue'
 import ArchiveModule from './modules/archive/ArchiveModule.vue'
 import ShopModule from './modules/shop/ShopModule.vue'
 import DataCenterModule from './modules/data/DataCenterModule.vue'
+import PromotionModule from './modules/promo/PromotionModule.vue'
+import AnalysisModule from './modules/analysis/AnalysisModule.vue'
 import {
   hasValidSession,
   isCloudConfigReady,
@@ -184,6 +186,18 @@ onMounted(() => {
         />
         <ShopModule
           v-else-if="currentTab === 'shop'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <PromotionModule
+          v-else-if="currentTab === 'promo'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <AnalysisModule
+          v-else-if="currentTab === 'analysis'"
           :config="config"
           :session="session"
           :on-session="onSession"
