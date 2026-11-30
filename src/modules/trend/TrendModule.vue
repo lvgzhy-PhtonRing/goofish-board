@@ -145,9 +145,18 @@ const latestDataDay = computed(() => {
   )
   return list.at(-1)?.day || null
 })
-const missingDays = computed(() =>
-  visibleSeries.value.filter((entry) => METRIC_KEYS.every((key) => entry[key] === null)).length,
-)
+const missingDays = computed(() => {
+  const first = series.value.find((entry) =>
+    METRIC_KEYS.some((key) => entry[key] !== null),
+  )?.day
+  if (!first || !latestDataDay.value) return 0
+  return series.value.filter(
+    (entry) =>
+      entry.day >= first &&
+      entry.day <= latestDataDay.value &&
+      METRIC_KEYS.every((key) => entry[key] === null),
+  ).length
+})
 const actionDays = computed(() =>
   Object.entries(dayEvents.value.byDay)
     .filter(([, bucket]) => bucket.actions.length)
