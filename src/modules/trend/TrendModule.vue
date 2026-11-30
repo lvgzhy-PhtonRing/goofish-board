@@ -217,8 +217,13 @@ const selectedSummary = computed(() => {
   const parts = Object.entries(counts).map(
     ([type, count]) => `${TYPE_LABELS[type] || type} ${count} 件`,
   )
+  const promoCounts = {}
   for (const band of selectedPromoBands.value) {
-    parts.push(`${band.label} ${(band.itemIds || []).length} 件`)
+    const label = band.label || '促销'
+    promoCounts[label] = (promoCounts[label] || 0) + (band.itemIds || []).length
+  }
+  for (const [label, count] of Object.entries(promoCounts)) {
+    parts.push(`${label} ${count} 件`)
   }
   return parts.join(' · ')
 })

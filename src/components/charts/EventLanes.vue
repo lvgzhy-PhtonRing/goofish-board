@@ -76,6 +76,20 @@ const promoStartMarks = computed(() => {
   }
   return [...map.values()]
 })
+function markDx(index) {
+  return promoIndexSet.value.has(index) ? -11 : 0
+}
+
+function promoDx(index) {
+  return actionIndexSet.value.has(index) ? 11 : 0
+}
+
+const promoIndexSet = computed(
+  () => new Set(promoStartMarks.value.map((mark) => mark.index)),
+)
+const actionIndexSet = computed(
+  () => new Set(actionMarks.value.map((mark) => mark.index)),
+)
 const selectedIndex = computed(() =>
   props.series.findIndex((point) => point.day === props.selected),
 )
@@ -135,9 +149,9 @@ function selectPoint(point) {
       </g>
 
       <g v-for="mark in actionMarks" :key="`action${mark.day}`">
-        <circle :cx="x(mark.index)" :cy="LANES.action" r="9" fill="#0066cc" />
+        <circle :cx="x(mark.index) + markDx(mark.index)" :cy="LANES.action" r="9" fill="#0066cc" />
         <text
-          :x="x(mark.index)"
+          :x="x(mark.index) + markDx(mark.index)"
           :y="LANES.action + 4"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
@@ -146,19 +160,12 @@ function selectPoint(point) {
         </text>
       </g>
 
-      <!-- 促销开始：蓝色方块标志（商品数） -->
+      <!-- 促销开始：蓝色圆徽章（商品数），与动作一致 -->
       <g v-for="mark in promoStartMarks" :key="`promo${mark.index}`">
-        <rect
-          :x="x(mark.index) - 10"
-          :y="LANES.action - 26"
-          width="20"
-          height="14"
-          rx="3"
-          fill="#0066cc"
-        />
+        <circle :cx="x(mark.index) + promoDx(mark.index)" :cy="LANES.action" r="9" fill="#0066cc" />
         <text
-          :x="x(mark.index)"
-          :y="LANES.action - 15"
+          :x="x(mark.index) + promoDx(mark.index)"
+          :y="LANES.action + 4"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
         >
