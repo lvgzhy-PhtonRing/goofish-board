@@ -14,6 +14,7 @@ import {
   signIn,
   signOut,
 } from './services/supabaseClient.js'
+import { trimThumbCache } from './services/thumbCache.js'
 
 const SESSION_KEY = 'goofish_session'
 
@@ -35,12 +36,17 @@ function loadSession() {
 
 function saveSession(next) {
   session.value = next
-  if (next) localStorage.setItem(SESSION_KEY, JSON.stringify(next))
-  else localStorage.removeItem(SESSION_KEY)
+  try {
+    if (next) localStorage.setItem(SESSION_KEY, JSON.stringify(next))
+    else localStorage.removeItem(SESSION_KEY)
+  } catch {
+    // W0-5：存储写满或被禁用时仍保留内存会话，不影响登录
+  }
 }
 
 async function boot() {
   booting.value = true
+  trimThumbCache()
   try {
     config.value = await readCloudConfig(import.meta.env.BASE_URL)
   } catch (error) {
