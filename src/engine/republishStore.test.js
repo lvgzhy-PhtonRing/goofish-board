@@ -580,6 +580,25 @@ describe('CDP new listing confirmation', () => {
     const again = await store.getDashboard(NOW)
     expect(again.quota.new_listings_today).toBe(1)
     expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-1')).toHaveLength(1)
+    // W0-6：重复确认不改状态、不重置指标
+    const after = pool(backend)['new-1']
+    expect(after.status).toBe('PROTECTED')
+    expect(after.protectionReason).toBe('WAITING_NEW_LISTING_DATA')
+    expect(after.exposure7d).toBe(0)
+  })
+
+  it('does not change data when a new listing is confirmed after a repost', async () => {
+    const { store, backend } = setup(NOW, [])
+    const extra = { title: 'CDP New X', price: '88.00', source: 'cdp' }
+
+    await store.confirmCdpRepost('new-x', 'old-x', extra, NOW)
+    const before = JSON.stringify(pool(backend))
+
+    await store.confirmNewListing('new-x', extra, NOW)
+
+    expect(JSON.stringify(pool(backend))).toBe(before)
+    expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-x')).toHaveLength(0)
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-x')).toHaveLength(1)
   })
 
   it('confirms a repost with lineage and quota', async () => {
@@ -605,6 +624,10 @@ describe('CDP new listing confirmation', () => {
 
     await store.confirmCdpRepost('new-2', 'old-2', extra, NOW)
     expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-2')).toHaveLength(1)
+    // W0-6：重复确认不增加轮次、不把新商品改成 ARCHIVED
+    expect(pool(backend)['old-2'].republishRound).toBe(1)
+    expect(pool(backend)['new-2'].status).toBe('PROTECTED')
+    expect(pool(backend)['new-2'].republishRound).toBe(1)
   })
 
   it('applies the daily quota to CDP confirmations', async () => {

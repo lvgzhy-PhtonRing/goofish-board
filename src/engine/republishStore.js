@@ -571,13 +571,18 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     const id = String(itemId || '').trim()
     if (!id) throw new RepublishError('ITEM_ID_MISSING', '缺少商品 ID，无法确认上新。')
     return mutate(async (state) => {
-      const already = state.logs.some(
+      // W0-6：已记录过上新，或该 ID 已被记录为某次重发的新商品 → 直接返回现状，不改任何数据
+      const alreadyNew = state.logs.some(
         (entry) => entry.action === 'NEW_LISTING' && String(entry.itemId) === id,
       )
-      if (!already) {
-        const [newListings, reposts] = quotaCounts(state, now)
-        assertQuotaAvailable(newListings, reposts)
+      const alreadyRepostedTo = state.logs.some(
+        (entry) => entry.action === 'REPOST' && String(entry.relatedItemId) === id,
+      )
+      if (alreadyNew || alreadyRepostedTo) {
+        return apiRow(state.pool[id] || { itemId: id })
       }
+      const [newListings, reposts] = quotaCounts(state, now)
+      assertQuotaAvailable(newListings, reposts)
       const old = state.pool[id]
       const lineageId = old?.lineageId || id
       const repostRound = old?.republishRound || 0
@@ -607,16 +612,14 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         inPoolAt: old?.inPoolAt ?? null,
         protectionReason: 'WAITING_NEW_LISTING_DATA',
       })
-      if (!already) {
-        log(state, {
-          itemId: id,
-          title: item.title,
-          repostRound,
-          action: 'NEW_LISTING',
-          now,
-          remark: 'CDP 新增确认：真实上新',
-        })
-      }
+      log(state, {
+        itemId: id,
+        title: item.title,
+        repostRound,
+        action: 'NEW_LISTING',
+        now,
+        remark: 'CDP 新增确认：真实上新',
+      })
       return apiRow(state.pool[id])
     })
   }
@@ -628,16 +631,18 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       throw new RepublishError('ITEM_ID_INVALID', '请选择不同的新旧商品 ID。')
     }
     return mutate(async (state) => {
-      const already = state.logs.some(
+      // W0-6：同一对（旧、新）已记录过重发 → 直接返回现状，不改状态、不改轮次、不重复写日志
+      const existing = state.logs.find(
         (entry) =>
           entry.action === 'REPOST' &&
           String(entry.itemId) === prevId &&
           String(entry.relatedItemId) === nextId,
       )
-      if (!already) {
-        const [newListings, reposts] = quotaCounts(state, now)
-        assertQuotaAvailable(newListings, reposts)
+      if (existing) {
+        return apiRow(state.pool[nextId] || { itemId: nextId })
       }
+      const [newListings, reposts] = quotaCounts(state, now)
+      assertQuotaAvailable(newListings, reposts)
       const old = state.pool[prevId]
       const lineageId = old?.lineageId || prevId
       const newRound = (old?.republishRound || 0) + 1
@@ -706,26 +711,24 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         inPoolAt: null,
         protectionReason: newReason,
       })
-      if (!already) {
+      log(state, {
+        itemId: prevId,
+        relatedItemId: nextId,
+        title: item.title || old?.title || '',
+        repostRound: newRound,
+        action: 'REPOST',
+        now,
+        remark: 'CDP 新增确认：重发',
+      })
+      if (newRound >= 2) {
         log(state, {
-          itemId: prevId,
-          relatedItemId: nextId,
-          title: item.title || old?.title || '',
+          itemId: nextId,
+          title: item.title,
           repostRound: newRound,
-          action: 'REPOST',
+          action: 'ARCHIVE',
           now,
-          remark: 'CDP 新增确认：重发',
+          remark: 'lineage 已达到两轮重发上限',
         })
-        if (newRound >= 2) {
-          log(state, {
-            itemId: nextId,
-            title: item.title,
-            repostRound: newRound,
-            action: 'ARCHIVE',
-            now,
-            remark: 'lineage 已达到两轮重发上限',
-          })
-        }
       }
       return apiRow(state.pool[nextId])
     })
