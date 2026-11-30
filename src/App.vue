@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, provide, ref } from 'vue'
 import AppSidebar from './components/AppSidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import ActionDialog from './components/ActionDialog.vue'
@@ -23,6 +23,11 @@ const SESSION_KEY = 'goofish_session'
 
 const currentTab = ref('shop')
 const actionOpen = ref(false)
+const actionPreset = ref({})
+provide('openAction', (preset = {}) => {
+  actionPreset.value = preset
+  actionOpen.value = true
+})
 const config = ref(null)
 const configError = ref('')
 const session = ref(null)
@@ -131,6 +136,7 @@ onMounted(boot)
           :session="session"
           :on-session="onSession"
           :open="actionOpen"
+          :preset="actionPreset"
           @close="actionOpen = false"
           @saved="actionOpen = false"
         />

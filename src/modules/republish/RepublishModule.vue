@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { createCloudStore } from '../../services/cloudState.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
 import { lineReasonText } from '../../engine/ctrThreshold.js'
@@ -8,6 +8,8 @@ import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
 import PendingPanel from './PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
+
+const openAction = inject('openAction', null)
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -215,10 +217,7 @@ async function loadManualItems() {
 }
 
 async function openManualOffline() {
-  manualOpen.value = true
-  manualKeyword.value = ''
-  manualDate.value = localDate(new Date())
-  await loadManualItems()
+  if (openAction) openAction({ type: 'offline' })
 }
 
 async function manualOfflineAction(item) {
@@ -352,6 +351,10 @@ function retestCountdown(item) {
 }
 
 function openRepost(item) {
+  if (openAction) {
+    openAction({ type: 'repost', itemId: item?.itemId || '' })
+    return
+  }
   repostTarget.value = item
   newItemId.value = ''
   repostDialogOpen.value = true
@@ -865,92 +868,6 @@ onUnmounted(() => {
       <span>数据时间：{{ formatDate(dataStatus?.fetched_at) }}</span>
     </footer>
 
-    <div
-      v-if="manualOpen"
-      class="modal-overlay"
-      tabindex="-1"
-      @click.self="manualOpen = false"
-      @keydown.esc="manualOpen = false"
-    >
-      <div class="glass-modal flex max-h-[82vh] w-full max-w-3xl flex-col p-6">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="text-lg font-bold text-gray-900">手动下架（进入暂存区）</h3>
-            <p class="mt-1 text-sm text-gray-500">选择任意商品并记录下架日期；不占 15 件排队池。</p>
-          </div>
-          <button class="btn btn-outline btn-sm" @click="manualOpen = false">关闭</button>
-        </div>
-
-        <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_190px]">
-          <input v-model="manualKeyword" class="apple-input" type="search" placeholder="搜索标题 / 商品 ID / 价格" />
-          <label class="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-500">
-            <span class="whitespace-nowrap">下架日期</span>
-            <input v-model="manualDate" class="min-w-0 flex-1 bg-transparent text-sm text-gray-800 outline-none" type="date" :max="today" />
-          </label>
-        </div>
-        <p class="mt-2 text-[11px] text-gray-400">历史日期按当天 00:00 记录；今天按下架时刻记录。下架后自动写入店铺动态。</p>
-
-        <section v-if="manualError" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-danger">
-          {{ manualError }}
-        </section>
-
-        <div class="mt-3 min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-100">
-          <div v-if="manualLoading" class="py-10 text-center text-sm text-gray-400">
-            <i class="fa-solid fa-circle-notch mr-2 animate-spin" />正在读取商品…
-          </div>
-          <div v-else-if="!manualFiltered.length" class="py-10 text-center text-sm text-gray-400">
-            没有匹配的商品
-          </div>
-          <div
-            v-for="item in manualFiltered"
-            v-else
-            :key="item.itemId"
-            class="flex items-center gap-3 border-b border-gray-100 px-3 py-2.5 last:border-b-0"
-          >
-            <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="36" />
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-semibold text-gray-800">{{ item.title || item.itemId }}</p>
-              <p class="mt-0.5 font-mono text-[10px] text-gray-400">
-                {{ item.itemId }} · ¥{{ formatPrice(item.price) }}
-                <span v-if="item.createTime"> · 上架 {{ String(item.createTime).slice(0, 10) }}</span>
-              </p>
-            </div>
-            <span class="whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-bold" :class="manualStatusTone(item.itemId)">
-              {{ manualStatus(item.itemId) }}
-            </span>
-            <button
-              class="btn btn-outline btn-sm whitespace-nowrap"
-              :disabled="!!actionKey"
-              @click="manualOfflineAction(item)"
-            >
-              <i class="fa-solid" :class="actionKey === `manual-offline:${item.itemId}` ? 'fa-circle-notch animate-spin' : 'fa-arrow-down'" />
-              下架
-            </button>
-          </div>
-        </div>
-
-        <p class="mt-3 text-[11px] text-gray-400">共 {{ manualFiltered.length }} 件可选 · 已在下架区的商品不重复显示</p>
-      </div>
-    </div>
-
-    <div v-if="repostDialogOpen" class="modal-overlay" tabindex="-1" @click.self="repostDialogOpen = false" @keydown.esc="repostDialogOpen = false">
-      <div class="glass-modal w-full max-w-md p-6">
-        <h3 class="text-lg font-bold text-gray-900">确认已重发</h3>
-        <p class="mt-1 text-sm text-gray-500">请录入闲鱼生成的新商品 ID，系统会关联原商品谱系并累计轮次。</p>
-        <label class="mt-4 block">
-          <span class="mb-1 block text-xs font-semibold text-gray-500">新商品 ID</span>
-          <input v-model="newItemId" class="apple-input" inputmode="numeric" autocomplete="off" placeholder="粘贴新版商品 ID" autofocus />
-        </label>
-        <p class="mt-2 text-xs text-gray-400">新 ID 必须不同于旧 ID，且不能已被使用或出现在当前活力数据中。</p>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="btn btn-outline" :disabled="!!actionKey" @click="repostDialogOpen = false">取消</button>
-          <button class="btn btn-primary" :disabled="!newItemId.trim() || !!actionKey" @click="submitRepost">
-            <i class="fa-solid" :class="actionKey.startsWith('repost:') ? 'fa-circle-notch animate-spin' : 'fa-circle-check'" />
-            确认重发
-          </button>
-        </div>
-      </div>
-    </div>
 
     <div
       v-if="toastMessage"
