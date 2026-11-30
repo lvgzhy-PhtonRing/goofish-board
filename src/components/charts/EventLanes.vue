@@ -22,10 +22,10 @@ const TYPE_LABELS = {
   repost: '重发',
   price_change: '降价',
   edit: '编辑',
-  title_change: '改标题',
-  image_change: '换首图',
+  title_change: '改标',
+  image_change: '换图',
   offline: '下架',
-  promo: '超级擦亮',
+  promo: '超擦',
 }
 function typeLabel(type) {
   return TYPE_LABELS[type] || type || ''
@@ -226,7 +226,7 @@ function selectPoint(point) {
           :y="slotY(mark.index, 'promo') + 3"
           class="fill-gray-500 text-[8px]"
         >
-          超级擦亮
+          超擦
         </text>
       </g>
 
