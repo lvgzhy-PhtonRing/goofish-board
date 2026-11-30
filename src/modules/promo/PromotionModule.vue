@@ -15,7 +15,7 @@ const props = defineProps({
   onSession: { type: Function, default: null },
 })
 
-const tab = ref('polish')
+const tab = ref('wuyou')
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')
@@ -182,9 +182,14 @@ onMounted(load)
         <h1 class="text-2xl font-black tracking-tight text-gray-900">促销管理</h1>
         <p class="mt-1 max-w-3xl text-sm text-gray-500">超级擦亮与无忧卖：记录花费与效果，只读闲鱼。</p>
       </div>
-      <button class="btn btn-outline" :disabled="loading" @click="load">
-        <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
-      </button>
+      <div class="flex items-center gap-2">
+        <button class="btn btn-primary" @click="tab = 'wuyou'; openCreate()">
+          <i class="fa-solid fa-plus" />新建无忧卖
+        </button>
+        <button class="btn btn-outline" :disabled="loading" @click="load">
+          <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
+        </button>
+      </div>
     </header>
 
     <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-danger">{{ error }}</p>
