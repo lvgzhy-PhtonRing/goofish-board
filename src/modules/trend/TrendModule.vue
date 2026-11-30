@@ -11,6 +11,7 @@ import { loadRow } from '../../services/supabaseClient.js'
 import { buildDailySeries, buildDayEvents, dayContext, METRIC_KEYS } from '../../engine/trend.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
+import { eventDay } from '../../services/events.js'
 import TrendChart from '../../components/charts/TrendChart.vue'
 import EventLanes from '../../components/charts/EventLanes.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
@@ -73,7 +74,18 @@ const CONTEXT_METRICS = [
 const currentGroup = computed(
   () => groups.find((group) => group.key === indicator.value) || groups[0],
 )
-const series = computed(() => buildDailySeries(dailyRows.value))
+const lastEventDay = computed(() => {
+  const days = rawEvents.value.map((event) => eventDay(event)).filter(Boolean).sort()
+  return days.at(-1) || null
+})
+const series = computed(() => {
+  const base = buildDailySeries(dailyRows.value)
+  if (!base.length) return base
+  const lastDataDay = base.at(-1).day
+  const to =
+    lastEventDay.value && lastEventDay.value > lastDataDay ? lastEventDay.value : lastDataDay
+  return to === lastDataDay ? base : buildDailySeries(dailyRows.value, base[0].day, to)
+})
 const mergedEvents = computed(() => mergeEvents(rawEvents.value))
 const dayEvents = computed(() =>
   buildDayEvents(mergedEvents.value, promos.value, promoStats.value, new Date()),
