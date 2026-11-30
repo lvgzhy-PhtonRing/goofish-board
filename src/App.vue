@@ -157,12 +157,14 @@ onMounted(() => {
         @logout="handleLogout"
       />
       <main class="flex-1 overflow-y-auto p-6">
-        <StatusBar
-          :config="config"
-          :session="session"
-          :on-session="onSession"
-          @open-action="actionOpen = true"
-        />
+        <div class="mx-auto w-full max-w-[1440px]">
+          <StatusBar
+            :config="config"
+            :session="session"
+            :on-session="onSession"
+            @open-action="actionOpen = true"
+          />
+        </div>
         <ActionDialog
           :config="config"
           :session="session"
