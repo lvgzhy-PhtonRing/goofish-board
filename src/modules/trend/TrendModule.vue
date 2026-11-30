@@ -1,0 +1,400 @@
+<script setup>
+import { computed, inject, onMounted, ref } from 'vue'
+import {
+  fetchDailyMetrics,
+  fetchEvents,
+  fetchPromoStats,
+  fetchPromotions,
+  fetchSnapshotSeries,
+} from '../../services/automationApi.js'
+import { loadRow } from '../../services/supabaseClient.js'
+import { buildDailySeries, buildDayEvents, dayContext, METRIC_KEYS } from '../../engine/trend.js'
+import { compare } from '../../engine/attribution.js'
+import { mergeEvents } from '../../services/eventMerge.js'
+import TrendChart from '../../components/charts/TrendChart.vue'
+import EventLanes from '../../components/charts/EventLanes.vue'
+import ProductThumb from '../../components/ProductThumb.vue'
+
+const props = defineProps({
+  config: { type: Object, required: true },
+  session: { type: Object, default: null },
+  onSession: { type: Function, default: null },
+})
+
+const openProduct = inject('openProduct', null)
+
+const loading = ref(true)
+const error = ref('')
+const dailyError = ref('')
+const eventsError = ref('')
+const dailyRows = ref([])
+const rawEvents = ref([])
+const promos = ref([])
+const promoStats = ref([])
+const snapshots = ref([])
+const itemList = ref([])
+const indicator = ref('exposure')
+const rangeKey = ref('30')
+const selectedDay = ref('')
+const showResults = ref(false)
+
+const groups = [
+  { key: 'exposure', label: '曝光', pv: 'showPv', uv: 'showUv' },
+  { key: 'view', label: '浏览', pv: 'ipv', uv: 'ipvUv' },
+  { key: 'visit', label: '访问', pv: 'vstPv', uv: 'vstUv' },
+]
+const ranges = [
+  { key: '14', label: '14天', days: 14 },
+  { key: '30', label: '30天', days: 30 },
+  { key: 'all', label: '全部', days: null },
+]
+const TYPE_LABELS = {
+  discovered: '上新',
+  repost: '重发',
+  price_change: '降价',
+  edit: '编辑',
+  title_change: '改标题',
+  image_change: '换首图',
+  offline: '下架',
+  sold: '售出',
+  pay_increment: '支付增加',
+  refund_increment: '退款增加',
+}
+const CONTEXT_METRICS = [
+  { key: 'showPv', label: '曝光次数' },
+  { key: 'showUv', label: '曝光人数' },
+  { key: 'ipv', label: '浏览量' },
+  { key: 'ipvUv', label: '浏览人数' },
+  { key: 'vstPv', label: '访问次数' },
+  { key: 'vstUv', label: '访问人数' },
+  { key: 'chatUv', label: '询单人数' },
+]
+
+const currentGroup = computed(
+  () => groups.find((group) => group.key === indicator.value) || groups[0],
+)
+const series = computed(() => buildDailySeries(dailyRows.value))
+const mergedEvents = computed(() => mergeEvents(rawEvents.value))
+const dayEvents = computed(() =>
+  buildDayEvents(mergedEvents.value, promos.value, promoStats.value, new Date()),
+)
+const snapshotRows = computed(() =>
+  snapshots.value.map((snap) => ({
+    windowStart: snap.window_start,
+    windowEnd: snap.window_end,
+    rows: Array.isArray(snap.payload?.rows) ? snap.payload.rows : [],
+    deletedAt: null,
+  })),
+)
+const actions = computed(() =>
+  mergedEvents.value
+    .filter((event) => ['price_change', 'edit', 'repost'].includes(event.type))
+    .map((event) => ({
+      itemId: String(event.item_id || ''),
+      occurredAt: event.occurred_at,
+      type: event.type,
+      id: event.id,
+      oldItemId: String(event.data?.oldItemId || event.data?.matched || ''),
+    }))
+    .filter((event) => event.itemId && event.occurredAt),
+)
+const promotionRows = computed(() => [
+  ...promos.value
+    .filter((promo) => promo.status !== 'revoked' && promo.type !== 'super_polish')
+    .map((promo) => ({
+      item_ids: promo.item_ids || [],
+      start_at: promo.start_at,
+      end_at: promo.end_at,
+    })),
+  ...promoStats.value
+    .filter((stat) => Number(stat.spend) > 0 && stat.item_id)
+    .map((stat) => ({
+      item_ids: [String(stat.item_id)],
+      startDay: stat.date_start,
+      endDay: stat.date_end,
+    })),
+])
+
+const visibleSeries = computed(() => {
+  const all = series.value
+  if (!all.length) return []
+  const range = ranges.find((entry) => entry.key === rangeKey.value)
+  if (!range?.days) return all
+  const last = all.at(-1).day
+  const from = new Date(`${last}T00:00:00Z`)
+  from.setUTCDate(from.getUTCDate() - (range.days - 1))
+  const fromDay = from.toISOString().slice(0, 10)
+  return all.filter((entry) => entry.day >= fromDay)
+})
+
+const latestDataDay = computed(() => {
+  const list = series.value.filter((entry) =>
+    METRIC_KEYS.some((key) => entry[key] !== null && entry[key] !== undefined),
+  )
+  return list.at(-1)?.day || null
+})
+const missingDays = computed(() =>
+  visibleSeries.value.filter((entry) => METRIC_KEYS.every((key) => entry[key] === null)).length,
+)
+const actionDays = computed(() =>
+  Object.entries(dayEvents.value.byDay)
+    .filter(([, bucket]) => bucket.actions.length)
+    .map(([day]) => day)
+    .sort(),
+)
+const defaultDay = computed(() => actionDays.value.at(-1) || latestDataDay.value || '')
+const selected = computed(() => selectedDay.value || defaultDay.value)
+const context = computed(() =>
+  selected.value ? dayContext(series.value, selected.value, new Date()) : null,
+)
+
+const selectedCards = computed(() => {
+  if (!selected.value) return []
+  const list = dayEvents.value.byDay[selected.value]?.actions || []
+  const groupsById = new Map()
+  for (const event of list) {
+    const itemId = String(event.item_id || '')
+    if (!itemId) continue
+    if (!groupsById.has(itemId)) groupsById.set(itemId, [])
+    groupsById.get(itemId).push(event)
+  }
+  return [...groupsById.entries()].map(([itemId, events]) => {
+    const event = events.find((entry) => entry.type === 'repost') || events[0]
+    const result = compare({
+      action: {
+        itemId,
+        oldItemId: String(event.data?.oldItemId || event.data?.matched || ''),
+        occurredAt: event.occurred_at,
+        type: event.type,
+        id: event.id,
+      },
+      snapshots: snapshotRows.value,
+      allActions: actions.value,
+      promotions: promotionRows.value,
+      items: itemList.value,
+      today: new Date(),
+    })
+    const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
+    return { itemId, events, event, result, title: meta?.title || '' }
+  })
+})
+
+function statusText(result) {
+  if (!result) return ''
+  if (result.reason === 'NO_BASELINE') return '缺动作前 7 天内的快照'
+  if (result.reason === 'NO_EFFECT') return '超过 14 天仍无动作后快照'
+  if (result.reason === 'ITEM_NOT_IN_SNAPSHOT') return '快照里没有该商品'
+  if (result.reason === 'INVALID_ACTION') return '事件信息不全'
+  if (result.status === 'waiting') return '等待数据'
+  if (result.status === 'mixed') return '混合影响'
+  if (result.status === 'comparable') return result.lowControl ? '可对比（对照不足）' : '可对比'
+  return '缺数据'
+}
+
+function statusTone(result) {
+  if (result?.status === 'comparable') return 'text-success'
+  if (result?.status === 'mixed') return 'text-violet-700'
+  if (result?.status === 'waiting') return 'text-warning'
+  return 'text-gray-500'
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  dailyError.value = ''
+  eventsError.value = ''
+  const results = await Promise.allSettled([
+    fetchDailyMetrics(props.config, props.session, props.onSession || undefined),
+    fetchEvents(props.config, props.session, props.onSession || undefined),
+    fetchPromotions(props.config, props.session, props.onSession || undefined),
+    fetchPromoStats(props.config, props.session, props.onSession || undefined),
+    fetchSnapshotSeries(props.config, props.session, props.onSession || undefined),
+    loadRow(props.config, 'goofish_vitality', props.session, {
+      onSession: props.onSession || undefined,
+    }),
+  ])
+  const [daily, events, promotionRows, stats, snaps, vitality] = results
+  if (daily.status === 'fulfilled') dailyRows.value = daily.value
+  else dailyError.value = `全店逐日读取失败：${daily.reason?.message || '未知错误'}`
+  if (events.status === 'fulfilled') rawEvents.value = events.value
+  else eventsError.value = `事件读取失败：${events.reason?.message || '未知错误'}`
+  promos.value = promotionRows.status === 'fulfilled' ? promotionRows.value : []
+  promoStats.value = stats.status === 'fulfilled' ? stats.value : []
+  snapshots.value = snaps.status === 'fulfilled' ? snaps.value : []
+  itemList.value =
+    vitality.status === 'fulfilled' && Array.isArray(vitality.value?.payload?.vitality)
+      ? vitality.value.payload.vitality
+      : []
+  if (dailyError.value || eventsError.value) error.value = '部分数据读取失败，可重试。'
+  loading.value = false
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="mx-auto w-full max-w-[1440px] space-y-5 pb-10">
+    <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+      <div>
+        <div
+          class="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-gray-400"
+        >
+          <span class="h-2 w-2 rounded-full bg-primary"></span>经营趋势
+        </div>
+        <h1 class="text-2xl font-black tracking-tight text-gray-900">经营趋势</h1>
+        <p class="mt-1 text-sm text-gray-500">
+          数据截至 {{ latestDataDay || '—' }}
+          <span v-if="missingDays" class="text-warning">｜缺 {{ missingDays }} 天</span>
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex gap-1">
+          <button
+            v-for="group in groups"
+            :key="group.key"
+            class="tab-btn"
+            :class="indicator === group.key ? 'tab-active' : 'tab-inactive'"
+            @click="indicator = group.key"
+          >
+            {{ group.label }}
+          </button>
+        </div>
+        <div class="flex gap-1">
+          <button
+            v-for="range in ranges"
+            :key="range.key"
+            class="tab-btn"
+            :class="rangeKey === range.key ? 'tab-active' : 'tab-inactive'"
+            @click="rangeKey = range.key"
+          >
+            {{ range.label }}
+          </button>
+        </div>
+        <button class="btn btn-outline" :disabled="loading" @click="load">
+          <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
+        </button>
+      </div>
+    </header>
+
+    <p
+      v-if="error"
+      class="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"
+    >
+      {{ error }}
+      <button class="btn btn-outline btn-sm" @click="load">重试</button>
+    </p>
+    <p v-if="dailyError" class="text-xs font-semibold text-danger">{{ dailyError }}</p>
+    <p v-if="eventsError" class="text-xs font-semibold text-danger">{{ eventsError }}</p>
+
+    <section class="apple-card">
+      <p v-if="loading" class="py-16 text-center text-sm text-gray-400">加载中…</p>
+      <p v-else-if="!visibleSeries.length" class="py-16 text-center text-sm text-gray-500">
+        暂无全店逐日数据
+      </p>
+      <div v-else class="p-2">
+        <TrendChart
+          :series="visibleSeries"
+          :pv-key="currentGroup.pv"
+          :uv-key="currentGroup.uv"
+          chat-key="chatUv"
+          :selected="selected"
+          @select="selectedDay = $event"
+        />
+        <EventLanes
+          :series="visibleSeries"
+          :day-events="dayEvents.byDay"
+          :bands="dayEvents.bands"
+          :selected="selected"
+          :show-results="showResults"
+          @select="selectedDay = $event"
+          @toggle-results="showResults = !showResults"
+        />
+      </div>
+    </section>
+
+    <section v-if="!loading && visibleSeries.length" class="grid gap-3 lg:grid-cols-2">
+      <div class="apple-card">
+        <p class="text-sm font-bold text-gray-800">{{ selected || '未选日期' }} 大盘</p>
+        <p class="mt-1 text-[11px] text-gray-400">同期变化，不代表由当天动作引起</p>
+        <div class="mt-2 overflow-x-auto">
+          <table class="apple-table min-w-[520px]">
+            <thead>
+              <tr>
+                <th>指标</th>
+                <th>当天</th>
+                <th>前 7 天均值</th>
+                <th>后 7 天均值</th>
+                <th>变化</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="metric in CONTEXT_METRICS" :key="metric.key">
+                <td>{{ metric.label }}</td>
+                <td class="font-mono">{{ context?.metrics[metric.key].current ?? '—' }}</td>
+                <td class="font-mono">
+                  {{ context?.metrics[metric.key].before === null ? '数据不足' : context?.metrics[metric.key].before?.toFixed(0) }}
+                </td>
+                <td class="font-mono">
+                  <span v-if="context?.metrics[metric.key].after !== null">
+                    {{ context?.metrics[metric.key].after.toFixed(0) }}
+                  </span>
+                  <span v-else-if="context?.metrics[metric.key].afterState === 'waiting'">
+                    等待数据
+                  </span>
+                  <span v-else>数据不足</span>
+                </td>
+                <td class="font-mono">
+                  {{
+                    context?.metrics[metric.key].change === null
+                      ? '—'
+                      : `${(context.metrics[metric.key].change * 100).toFixed(1)}%`
+                  }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="apple-card">
+        <p class="text-sm font-bold text-gray-800">当天事件与商品</p>
+        <p v-if="!selectedCards.length" class="mt-3 text-xs text-gray-400">
+          当天无关联商品事件
+        </p>
+        <div v-else class="mt-2 space-y-2">
+          <div
+            v-for="card in selectedCards"
+            :key="card.itemId"
+            class="rounded-lg border border-gray-200 p-2"
+          >
+            <div class="flex items-center gap-2">
+              <ProductThumb
+                :item-id="card.itemId"
+                :pic-url="card.event.picUrl || ''"
+                :base="config.supabaseUrl"
+                :size="28"
+              />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-xs font-semibold text-gray-800">
+                  {{ card.title || card.itemId }}
+                </p>
+                <p class="text-[10px] text-gray-400">
+                  {{ card.events.map((entry) => TYPE_LABELS[entry.type] || entry.type).join(' / ') }}
+                </p>
+              </div>
+              <button
+                class="btn btn-outline btn-xs"
+                @click="openProduct && openProduct(card.itemId)"
+              >
+                详情
+              </button>
+            </div>
+            <p class="mt-1 text-[11px] font-semibold" :class="statusTone(card.result)">
+              {{ statusText(card.result) }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>

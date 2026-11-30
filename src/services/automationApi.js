@@ -1,6 +1,7 @@
 // 自动化数据通道：待确认项与生命周期事件（多行表查询）。
 import { ensureSession } from './supabaseClient.js'
 import { buildEventKey } from './events.js'
+import { normalizeSnapshotSeries } from './snapshotSeries.js'
 
 const FETCH_TIMEOUT_MS = 20_000
 
@@ -103,7 +104,7 @@ export async function fetchEvents(config, session, onSession, limit = 1000) {
   return rest(
     config,
     session,
-    `goofish_events?order=occurred_at.desc&limit=${limit}&select=*`,
+    `goofish_events?status=eq.active&order=occurred_at.desc&limit=${limit}&select=*`,
     {},
     onSession,
   )
@@ -171,11 +172,22 @@ export async function fetchLatestSnapshot(config, session, onSession) {
   return rows?.[0] || null
 }
 
-export async function fetchSnapshotSeries(config, session, onSession, limit = 30) {
+export async function fetchSnapshotSeries(config, session, onSession, limit = 200) {
   const rows = await rest(
     config,
     session,
-    `goofish_snapshots?deleted_at=is.null&window_start=not.is.null&order=fetched_at.asc&limit=${limit}&select=fetched_at,window_start,window_end,payload`,
+    `goofish_snapshots?deleted_at=is.null&window_start=not.is.null&order=fetched_at.desc&limit=${limit}&select=fetched_at,window_start,window_end,payload`,
+    {},
+    onSession,
+  )
+  return normalizeSnapshotSeries(rows)
+}
+
+export async function fetchDailyMetrics(config, session, onSession, limit = 400) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_daily_metrics?order=day.desc&limit=${limit}&select=day,payload,updated_at`,
     {},
     onSession,
   )
@@ -194,10 +206,11 @@ export async function fetchPromoStats(config, session, onSession, limit = 1000) 
 }
 
 export async function fetchPromotions(config, session, onSession, type) {
+  const filter = type ? `type=eq.${encodeURIComponent(type)}&` : ''
   const rows = await rest(
     config,
     session,
-    `goofish_promotions?type=eq.${encodeURIComponent(type)}&order=start_at.desc&select=*`,
+    `goofish_promotions?${filter}status=eq.active&order=start_at.desc&select=*`,
     {},
     onSession,
   )

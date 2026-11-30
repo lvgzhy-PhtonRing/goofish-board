@@ -1,11 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import {
-  fetchEvents,
-  fetchPromotions,
-  fetchSnapshotSeries,
-} from '../../services/automationApi.js'
-import { loadRow } from '../../services/supabaseClient.js'
+import { loadAnalysisData } from '../../services/analysisData.js'
 import { compare, METRICS } from '../../engine/attribution.js'
 
 const props = defineProps({
@@ -78,49 +73,20 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [snaps, events, promos, vitality] = await Promise.all([
-      fetchSnapshotSeries(props.config, props.session, props.onSession || undefined).catch(() => []),
-      fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
-      fetchPromotions(props.config, props.session, props.onSession || undefined, 'wuyoumai').catch(() => []),
-      loadRow(props.config, 'goofish_vitality', props.session, {
-        onSession: props.onSession || undefined,
-      }).catch(() => ({ payload: null })),
-    ])
-
-    const snapshotRows = (snaps || []).map((snap) => ({
-      windowStart: snap.window_start,
-      windowEnd: snap.window_end,
-      rows: Array.isArray(snap.payload?.rows) ? snap.payload.rows : [],
-      deletedAt: null,
-    }))
-
-    const actions = (events || [])
-      .filter((event) => ['price_change', 'edit', 'repost'].includes(event.type))
-      .filter((event) => event.status !== 'revoked')
-      .map((event) => ({
-        itemId: String(event.item_id || ''),
-        occurredAt: event.occurred_at,
-        type: event.type,
-        id: event.id,
-      }))
-      .filter((event) => event.itemId && event.occurredAt)
-
-    const itemList = Array.isArray(vitality?.payload?.vitality) ? vitality.payload.vitality : []
-    const itemById = new Map(itemList.map((item) => [String(item.itemId), item]))
-    const promoList = (promos || []).map((promo) => ({
-      item_ids: promo.item_ids || [],
-      start_at: promo.start_at,
-      end_at: promo.end_at,
-    }))
-
+    const { snapshotRows, actions, items, promotions } = await loadAnalysisData(
+      props.config,
+      props.session,
+      props.onSession || undefined,
+    )
+    const itemById = new Map(items.map((item) => [String(item.itemId), item]))
     results.value = actions
       .map((action) => {
         const result = compare({
           action,
           snapshots: snapshotRows,
           allActions: actions,
-          promotions: promoList,
-          items: itemList,
+          promotions,
+          items,
           today: new Date(),
         })
         return {

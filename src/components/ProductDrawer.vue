@@ -2,7 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { fetchEvents, fetchSnapshotSeries } from '../services/automationApi.js'
 import { loadRow } from '../services/supabaseClient.js'
+import { eventDay, toDay } from '../services/events.js'
 import ProductThumb from './ProductThumb.vue'
+import Sparkline from './Sparkline.vue'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -20,21 +22,71 @@ const item = ref(null)
 const snapshots = ref([])
 const events = ref([])
 
+const TYPE_LABELS = {
+  discovered: '上新',
+  repost: '重发',
+  price_change: '降价',
+  edit: '编辑',
+  title_change: '改标题',
+  image_change: '换首图',
+  offline: '下架',
+  sold: '售出',
+  pay_increment: '支付增加',
+  refund_increment: '退款增加',
+}
+
+function num(value) {
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+const repostLink = computed(() => {
+  const id = String(props.itemId || '')
+  for (const event of events.value) {
+    if (event.type !== 'repost') continue
+    if (String(event.item_id) !== id) continue
+    const oldId = String(event.data?.oldItemId || event.data?.matched || '')
+    if (!oldId) continue
+    return { oldId, switchDay: eventDay(event) }
+  }
+  return null
+})
+
 const series = computed(() => {
   const id = String(props.itemId || '')
   if (!id) return []
+  const link = repostLink.value
   return snapshots.value
     .map((snap) => {
+      const winStart = toDay(snap.window_start)
+      const winEnd = toDay(snap.window_end)
+      let targetId = id
+      if (link) {
+        if (!winEnd) return null
+        if (winEnd < link.switchDay) targetId = link.oldId
+        else if (winStart && winStart >= link.switchDay) targetId = id
+        else {
+          return {
+            ds: winEnd,
+            exposure: null,
+            exposurePeople: null,
+            viewCount: null,
+            viewPeople: null,
+            inquiry: null,
+          }
+        }
+      }
       const rows = Array.isArray(snap.payload?.rows) ? snap.payload.rows : []
-      const row = rows.find((entry) => String(entry.itemId) === id)
+      const row = rows.find((entry) => String(entry.itemId) === targetId)
       if (!row) return null
       return {
-        ds: String(snap.window_end || snap.fetched_at || '').slice(0, 10),
-        exposure: Number(row.exposure) || 0,
-        exposurePeople: Number(row.exposurePeople) || 0,
-        viewCount: Number(row.viewCount) || 0,
-        viewPeople: Number(row.viewPeople) || 0,
-        inquiry: Number(row.inquiry) || 0,
+        ds: winEnd || String(snap.fetched_at || '').slice(0, 10),
+        exposure: num(row.exposure),
+        exposurePeople: num(row.exposurePeople),
+        viewCount: num(row.viewCount),
+        viewPeople: num(row.viewPeople),
+        inquiry: num(row.inquiry),
       }
     })
     .filter(Boolean)
@@ -61,29 +113,39 @@ const itemEvents = computed(() => {
 
 const lineage = computed(() => {
   const id = String(props.itemId || '')
-  const links = []
+  const links = new Map()
   for (const event of events.value) {
     if (event.type !== 'repost') continue
     const oldId = String(event.data?.oldItemId || event.data?.matched || '')
     const newId = String(event.item_id || '')
-    if (oldId === id || newId === id) links.push({ oldId, newId })
+    if (oldId && newId && oldId !== newId) links.set(oldId, newId)
   }
-  return links
+  const chain = [id]
+  const used = new Set([id])
+  let current = id
+  while (true) {
+    let found = ''
+    for (const [oldId, newId] of links) {
+      if (newId === current && !used.has(oldId)) {
+        found = oldId
+        break
+      }
+    }
+    if (!found) break
+    chain.unshift(found)
+    used.add(found)
+    current = found
+  }
+  current = id
+  while (true) {
+    const next = links.get(current)
+    if (!next || used.has(next)) break
+    chain.push(next)
+    used.add(next)
+    current = next
+  }
+  return chain
 })
-
-function sparkline(values) {
-  const nums = values.map((value) => Number(value) || 0)
-  const max = Math.max(...nums, 1)
-  const min = Math.min(...nums, 0)
-  const range = max - min || 1
-  return nums
-    .map((value, index) => {
-      const x = (index / Math.max(nums.length - 1, 1)) * 100
-      const y = 100 - ((value - min) / range) * 100
-      return `${x},${y}`
-    })
-    .join(' ')
-}
 
 async function load() {
   if (!props.open || !props.itemId) return
@@ -123,14 +185,21 @@ watch(
         <button class="btn btn-outline btn-sm" @click="emit('close')">关闭</button>
       </div>
 
-      <p v-if="error" class="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-danger">{{ error }}</p>
+      <p v-if="error" class="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-danger">
+        {{ error }}
+      </p>
       <p v-if="loading" class="mt-6 text-center text-sm text-gray-400">
         <i class="fa-solid fa-circle-notch animate-spin" /> 正在读取…
       </p>
 
       <template v-else>
         <div class="mt-4 flex items-center gap-3">
-          <ProductThumb :item-id="itemId" :pic-url="item?.picUrl || ''" :base="config.supabaseUrl" :size="56" />
+          <ProductThumb
+            :item-id="itemId"
+            :pic-url="item?.picUrl || ''"
+            :base="config.supabaseUrl"
+            :size="56"
+          />
           <div class="min-w-0">
             <p class="truncate text-sm font-bold text-gray-900">{{ item?.title || itemId }}</p>
             <p class="mt-1 font-mono text-[10px] text-gray-400">{{ itemId }}</p>
@@ -142,47 +211,51 @@ watch(
         </div>
 
         <section class="mt-5">
-          <p class="text-sm font-bold text-gray-800">趋势曲线 <span class="text-[11px] font-normal text-gray-400">平滑趋势（估算）</span></p>
-          <p v-if="series.length < 2" class="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">
+          <p class="text-sm font-bold text-gray-800">
+            趋势曲线
+            <span class="text-[11px] font-normal text-gray-400">近 7 天合计（估算趋势）</span>
+          </p>
+          <p
+            v-if="series.length < 2"
+            class="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500"
+          >
             数据累积中：至少需要 2 次导入才能画趋势。
           </p>
           <div v-else class="mt-2 space-y-2">
-            <div v-for="metric in METRICS" :key="metric.key" class="rounded-lg border border-gray-100 p-2">
+            <div
+              v-for="metric in METRICS"
+              :key="metric.key"
+              class="rounded-lg border border-gray-100 p-2"
+            >
               <div class="flex items-center justify-between text-[11px] text-gray-500">
                 <span>{{ metric.label }}</span>
                 <span class="font-mono">{{ series.at(-1)?.[metric.key] ?? '—' }}</span>
               </div>
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="mt-1 h-8 w-full">
-                <polyline
-                  :points="sparkline(series.map((row) => row[metric.key]))"
-                  fill="none"
-                  stroke="#0066cc"
-                  stroke-width="2"
-                  vector-effect="non-scaling-stroke"
-                />
-              </svg>
+              <Sparkline :values="series.map((row) => row[metric.key])" :height="28" />
             </div>
           </div>
         </section>
 
-        <section v-if="lineage.length" class="mt-5">
+        <section v-if="lineage.length > 1" class="mt-5">
           <p class="text-sm font-bold text-gray-800">重发血缘</p>
-          <div class="mt-2 space-y-1 text-xs text-gray-600">
-            <p v-for="(link, index) in lineage" :key="index">
-              <span class="font-mono">{{ link.oldId }}</span>
-              <i class="fa-solid fa-arrow-right mx-1 text-gray-400" />
-              <span class="font-mono">{{ link.newId }}</span>
-            </p>
-          </div>
+          <p class="mt-2 break-all font-mono text-xs text-gray-600">
+            {{ lineage.join(' → ') }}
+          </p>
         </section>
 
         <section class="mt-5">
           <p class="text-sm font-bold text-gray-800">动作记录</p>
           <p v-if="!itemEvents.length" class="mt-2 text-xs text-gray-400">暂无记录</p>
           <ul v-else class="mt-2 space-y-1 text-xs text-gray-600">
-            <li v-for="event in itemEvents" :key="event.id || `${event.type}-${event.occurred_at}`" class="flex justify-between gap-2">
-              <span>{{ event.type }}</span>
-              <span class="text-gray-400">{{ String(event.occurred_at || '').slice(0, 16).replace('T', ' ') }}</span>
+            <li
+              v-for="event in itemEvents"
+              :key="event.id || `${event.type}-${event.occurred_at}`"
+              class="flex justify-between gap-2"
+            >
+              <span>{{ TYPE_LABELS[event.type] || event.type }}</span>
+              <span class="text-gray-400">{{
+                String(event.occurred_at || '').slice(0, 16).replace('T', ' ')
+              }}</span>
             </li>
           </ul>
         </section>

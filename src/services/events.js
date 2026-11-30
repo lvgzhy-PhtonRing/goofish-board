@@ -29,3 +29,33 @@ export function buildEventKey(event) {
   // edit 等手动事件不参与去重
   return ''
 }
+
+// 统一日期：空值返回 null；YYYY-MM-DD 或无时区本地时间串直接取前 10 位（本身是北京时间）；
+// 带 Z 或偏移的时间按北京时间换算。
+const DATE_ONLY_RE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/
+
+export function toDay(value) {
+  if (!value) return null
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : beijingDay(value)
+  }
+  const text = String(value).trim()
+  if (!text) return null
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(text)
+  if (!hasZone) {
+    const match = text.match(DATE_ONLY_RE)
+    if (!match) return null
+    const [, year, month, day] = match
+    return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  }
+  const date = new Date(text)
+  return Number.isNaN(date.getTime()) ? null : beijingDay(date)
+}
+
+export function eventDay(event) {
+  const data = event?.data || {}
+  if ((event?.type === 'discovered' || event?.type === 'repost') && data.createTime) {
+    return toDay(data.createTime)
+  }
+  return toDay(event?.occurred_at)
+}

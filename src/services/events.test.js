@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beijingDay, buildEventKey } from './events.js'
+import { beijingDay, buildEventKey, eventDay, toDay } from './events.js'
 
 describe('beijingDay', () => {
   it('formats date in Asia/Shanghai', () => {
@@ -53,5 +53,41 @@ describe('buildEventKey', () => {
 
   it('returns empty key for manual edit', () => {
     expect(buildEventKey({ type: 'edit', item_id: 'a' })).toBe('')
+  })
+})
+
+describe('toDay', () => {
+  it('treats date-only and local strings as Beijing dates', () => {
+    expect(toDay('2026-11-23')).toBe('2026-11-23')
+    expect(toDay('2026-11-23 14:40:17')).toBe('2026-11-23')
+    expect(toDay('2025/8/16 00:00:00')).toBe('2025-08-16')
+  })
+
+  it('converts UTC timestamps to Beijing day', () => {
+    expect(toDay('2026-11-22T23:30:00Z')).toBe('2026-11-23')
+    expect(toDay('2026-11-22T23:30:00+08:00')).toBe('2026-11-22')
+  })
+
+  it('returns null for empty values', () => {
+    expect(toDay('')).toBeNull()
+    expect(toDay(null)).toBeNull()
+  })
+})
+
+describe('eventDay', () => {
+  it('prefers createTime for discovered/repost', () => {
+    expect(
+      eventDay({
+        type: 'repost',
+        occurred_at: '2026-11-30T10:00:00+08:00',
+        data: { createTime: '2026-11-23 14:40:17' },
+      }),
+    ).toBe('2026-11-23')
+  })
+
+  it('falls back to occurred_at for other types', () => {
+    expect(
+      eventDay({ type: 'edit', occurred_at: '2026-11-30T10:00:00+08:00' }),
+    ).toBe('2026-11-30')
   })
 })
