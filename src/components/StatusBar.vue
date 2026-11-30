@@ -15,6 +15,8 @@ const props = defineProps({
   onSession: { type: Function, default: null },
 })
 
+const emit = defineEmits(['open-action'])
+
 const heartbeat = ref(null)
 const latestCommand = ref(null)
 const todaySuccess = ref(false)
@@ -169,6 +171,9 @@ onUnmounted(stopPolling)
       <span v-if="lastCaptureAt" class="text-gray-400">上次成功：{{ formatTime(lastCaptureAt) }}</span>
       <span class="rounded px-2 py-0.5 font-semibold" :class="excelState.tone">{{ excelState.label }}</span>
       <div class="ml-auto flex items-center gap-2">
+        <button class="btn btn-outline btn-sm" @click="emit('open-action')">
+          <i class="fa-solid fa-pen-to-square" />登记动作
+        </button>
         <button class="btn btn-primary btn-sm" :disabled="busy" @click="requestCapture">
           <i class="fa-solid fa-download" />请求抓取
         </button>

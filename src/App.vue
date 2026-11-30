@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import AppSidebar from './components/AppSidebar.vue'
 import StatusBar from './components/StatusBar.vue'
+import ActionDialog from './components/ActionDialog.vue'
 import LoginPanel from './components/LoginPanel.vue'
 import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
@@ -21,6 +22,7 @@ import { trimThumbCache } from './services/thumbCache.js'
 const SESSION_KEY = 'goofish_session'
 
 const currentTab = ref('shop')
+const actionOpen = ref(false)
 const config = ref(null)
 const configError = ref('')
 const session = ref(null)
@@ -118,7 +120,20 @@ onMounted(boot)
         @logout="handleLogout"
       />
       <main class="flex-1 overflow-y-auto p-6">
-        <StatusBar :config="config" :session="session" :on-session="onSession" />
+        <StatusBar
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+          @open-action="actionOpen = true"
+        />
+        <ActionDialog
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+          :open="actionOpen"
+          @close="actionOpen = false"
+          @saved="actionOpen = false"
+        />
         <VitalityModule
           v-if="currentTab === 'vitality'"
           :config="config"

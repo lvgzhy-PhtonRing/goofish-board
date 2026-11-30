@@ -1,5 +1,6 @@
 // 自动化数据通道：待确认项与生命周期事件（多行表查询）。
 import { ensureSession } from './supabaseClient.js'
+import { buildEventKey } from './events.js'
 
 const FETCH_TIMEOUT_MS = 20_000
 
@@ -67,13 +68,32 @@ export async function resolvePending(config, session, id, resolution, onSession)
 }
 
 export async function insertEvent(config, session, event, onSession) {
+  const dedupeKey = buildEventKey(event)
+  const row = { ...event, owner_id: session?.user?.id || undefined }
+  if (dedupeKey) row.dedupe_key = dedupeKey
   return rest(
     config,
     session,
-    'goofish_events',
+    dedupeKey ? 'goofish_events?on_conflict=owner_id,dedupe_key' : 'goofish_events',
     {
       method: 'POST',
-      body: JSON.stringify([{ ...event, owner_id: session?.user?.id || undefined }]),
+      body: JSON.stringify([row]),
+      headers: dedupeKey
+        ? { Prefer: 'resolution=ignore-duplicates,return=representation' }
+        : undefined,
+    },
+    onSession,
+  )
+}
+
+export async function revokeEvent(config, session, id, onSession) {
+  return rest(
+    config,
+    session,
+    `goofish_events?id=eq.${encodeURIComponent(String(id || ''))}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'revoked', updated_at: new Date().toISOString() }),
     },
     onSession,
   )
