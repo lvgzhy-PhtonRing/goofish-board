@@ -119,6 +119,11 @@ const ticks = computed(() => {
   return [0, Math.round(max / 2), max]
 })
 
+const chatTicks = computed(() => {
+  const max = chatMax.value
+  return [0, Math.round(max / 2), max]
+})
+
 const eventIndexSet = computed(() => new Set(props.eventDays || []))
 const eventIndices = computed(() =>
   props.series
@@ -261,6 +266,16 @@ function selectPoint(point) {
         :y2="CH - 12"
         stroke="#f3f4f6"
       />
+      <text
+        v-for="tick in chatTicks"
+        :key="`ct${tick}`"
+        :x="PAD.left - 8"
+        :y="chatY(tick) + 4"
+        text-anchor="end"
+        class="fill-gray-400 text-[11px]"
+      >
+        {{ tick }}
+      </text>
       <template v-for="(seg, si) in chatSeries" :key="`c${si}`">
         <path
           v-if="seg.length > 1"
@@ -272,7 +287,7 @@ function selectPoint(point) {
         />
         <circle v-else :cx="seg[0].x" :cy="seg[0].y" r="2" fill="#ff9500" />
       </template>
-      <text :x="PAD.left" :y="14" class="fill-gray-400 text-[10px]">询单人数</text>
+      <text :x="W - PAD.right" :y="14" text-anchor="end" class="fill-gray-400 text-[10px]">询单人数</text>
     </svg>
 
     <div class="mt-1 flex items-center gap-4 text-[11px] text-gray-500">

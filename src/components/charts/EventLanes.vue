@@ -17,6 +17,19 @@ const H = 96
 const PAD = { left: 56, right: 20 }
 const plotW = W - PAD.left - PAD.right
 const LANES = { promo: 8, action: 36, result: 86 }
+const TYPE_LABELS = {
+  discovered: '上新',
+  repost: '重发',
+  price_change: '降价',
+  edit: '编辑',
+  title_change: '改标题',
+  image_change: '换首图',
+  offline: '下架',
+  promo: '超级擦亮',
+}
+function typeLabel(type) {
+  return TYPE_LABELS[type] || type || ''
+}
 const hover = ref(null)
 
 const xScale = computed(() => makeXScale(props.series.length, plotW, PAD.left))
@@ -125,12 +138,6 @@ function selectPoint(point) {
 <template>
   <div class="relative">
     <svg :viewBox="`0 0 ${W} ${H}`" class="w-full" role="img">
-      <text :x="PAD.left" :y="LANES.promo + 10" class="fill-gray-400 text-[10px]">促销</text>
-      <text :x="PAD.left" :y="LANES.action + 10" class="fill-gray-400 text-[10px]">动作</text>
-      <text v-if="showResults" :x="PAD.left" :y="LANES.result + 10" class="fill-gray-400 text-[10px]">
-        结果
-      </text>
-
       <!-- 事件日纵向虚线 -->
       <line
         v-for="index in eventIndices"
@@ -174,6 +181,13 @@ function selectPoint(point) {
         >
           {{ mark.count }}
         </text>
+        <text
+          :x="x(mark.index) + 13"
+          :y="slotY(mark.index, mark.type) + 4"
+          class="fill-gray-500 text-[9px]"
+        >
+          {{ typeLabel(mark.type) }}
+        </text>
       </g>
 
       <!-- 促销开始：紫色圆徽章，放上行 -->
@@ -186,6 +200,13 @@ function selectPoint(point) {
           class="fill-white text-[9px] font-bold"
         >
           {{ mark.count }}
+        </text>
+        <text
+          :x="x(mark.index) + 13"
+          :y="slotY(mark.index, 'promo') + 4"
+          class="fill-gray-500 text-[9px]"
+        >
+          超级擦亮
         </text>
       </g>
 
