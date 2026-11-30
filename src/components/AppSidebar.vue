@@ -6,6 +6,7 @@ defineProps({
 })
 
 const emit = defineEmits(['select', 'logout'])
+const appVersion = __APP_VERSION__
 
 const items = [
   { id: 'shop', name: '全店数据', icon: 'fa-solid fa-chart-line' },
@@ -27,7 +28,7 @@ function tone(tab, currentTab) {
     <div class="flex-1">
       <div class="h-20 border-b border-gray-100 px-5 py-4">
         <div class="text-xl font-bold tracking-wide text-gray-800">店铺管理</div>
-        <div class="mt-1 text-[11px] text-gray-400">PhotonRing</div>
+        <div class="mt-1 text-[11px] text-gray-400">PhotonRing · v{{ appVersion }}</div>
       </div>
 
       <nav class="space-y-4 p-4">
