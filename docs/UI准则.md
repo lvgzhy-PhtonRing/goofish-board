@@ -123,7 +123,23 @@ font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
 - 空值统一显示 `—`，不显示 `null` / `0.0` / 原始 ISO 时间。
 - 日期统一 `MM-DD HH:mm`，悬停看完整值。
 
-### 3.4 状态与反馈
+### 3.4 商品列表缩略图（全局要求）
+
+店内商品多，**所有商品列表都必须带缩略图**，并要求快速显示：
+
+| 要求 | 规则 |
+|---|---|
+| 显示尺寸 | **24–40px**（列表默认 28px；卡片可 32–40px） |
+| 数据来源 | 统一用 `ProductThumb` 组件，禁止直接 `<img>` 加载原图 |
+| 加载顺序 | 本地缓存 → 云端缩略图（`goofish-images/thumbs/{itemId}.webp`）→ 原始图（仅兜底） |
+| 取图尺寸 | 原始 `img.alicdn.com` 图统一追加 **`_160x160.jpg`** 缩放后缀，下载体积小、可稳定缓存 |
+| 缓存 | `localStorage`，单张 ≤50KB、总量 ≤1MB，超出按索引淘汰（见 `src/services/thumbCache.js`） |
+| 失败降级 | 加载失败显示占位图标，不留白、不撑破布局 |
+| 列表行 | 缩略图与标题同一行，标题 `truncate`，不因图片加载改变行高 |
+
+> 新增任何商品列表（表格、卡片、抽屉、弹窗里的商品选择）都必须接入 `ProductThumb`。
+
+### 3.5 状态与反馈
 
 - 每个交互元素必须有：hover / focus / active / disabled 四态。
 - 加载中：骨架或轻量 spinner，不用整页遮罩。

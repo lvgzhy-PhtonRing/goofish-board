@@ -32,6 +32,16 @@ function readLocal() {
 
 watch(cacheKey, readLocal, { immediate: true })
 
+function thumbUrl(url) {
+  const text = String(url || '')
+  if (!text || text.startsWith('data:') || !/^https?:\/\//i.test(text)) return text
+  // 阿里 CDN 支持追加缩放后缀；已是缩放图或非 jpg/png/webp 时保持原样
+  if (!/img\.alicdn\.com/i.test(text)) return text
+  if (/_\d+x\d+\.(jpe?g|png|webp)$/i.test(text)) return text
+  if (!/\.(jpe?g|png|webp)(\?.*)?$/i.test(text)) return text
+  return `${text}_160x160.jpg`
+}
+
 const cloudThumb = computed(() =>
   props.itemId && props.base
     ? `${props.base}/storage/v1/object/public/goofish-images/thumbs/${props.itemId}.webp`
@@ -41,7 +51,7 @@ const cloudThumb = computed(() =>
 const src = computed(() => {
   if (localData.value) return localData.value
   if (stage.value === 0 && cloudThumb.value) return cloudThumb.value
-  if (stage.value <= 1 && props.picUrl) return props.picUrl
+  if (stage.value <= 1 && props.picUrl) return thumbUrl(props.picUrl)
   return ''
 })
 
