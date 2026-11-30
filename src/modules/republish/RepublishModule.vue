@@ -47,7 +47,6 @@ let toastTimer
 const topQueue = computed(() =>
   (dashboard.value?.queue || []).filter((item) => !skipped.value.has(item.itemId)).slice(0, 4),
 )
-const quota = computed(() => dashboard.value?.quota)
 const dataStatus = computed(() => dashboard.value?.data_status)
 const poolIsFull = computed(() => {
   if (!dashboard.value) return false
@@ -475,7 +474,7 @@ onUnmounted(() => {
         <ul class="list-disc space-y-1 pl-5">
           <li>同一商品链接累计编辑 ≤3 次，否则判定“商品不稳定”降权</li>
           <li>删除后新建链接须换首图 + 改标题前置词 + 微调价格，否则触发“重复铺货”降权</li>
-          <li>两轮重发止损；每日配额：上新+重发 ≥3 或重发 ≥2 锁定</li>
+          <li>两轮重发止损（只停止推荐；已发生的重发照实记录）</li>
         </ul>
       </div>
     </details>
@@ -489,53 +488,6 @@ onUnmounted(() => {
     />
 
     <section class="grid gap-3 md:grid-cols-3">
-      <div class="apple-card flex items-center justify-between p-5">
-        <div>
-          <p class="text-xs font-bold uppercase tracking-wider text-gray-500">今日真实上新</p>
-          <p class="mt-2 text-3xl font-black tabular-nums text-gray-900">
-            {{ quota?.new_listings_today ?? 0 }}<span class="ml-1 text-sm font-medium text-gray-400">件</span>
-          </p>
-        </div>
-        <span class="max-w-[130px] text-right text-[11px] leading-snug text-gray-400">
-          由 CDP 新增确认自动计数
-        </span>
-      </div>
-
-      <div class="apple-card p-5">
-        <div class="flex items-end justify-between gap-3">
-          <div>
-            <p class="text-xs font-bold uppercase tracking-wider text-gray-500">今日重发</p>
-            <p class="mt-2 text-3xl font-black tabular-nums text-gray-900">
-              {{ quota?.reposts_today ?? 0 }}<span class="text-gray-400"> / 2</span>
-            </p>
-          </div>
-          <p class="text-right text-xs text-gray-500">
-            建议余量<br /><strong class="text-xl text-gray-800">{{ quota?.remaining_suggested ?? 0 }}</strong>
-          </p>
-        </div>
-        <div class="mt-3 h-2 overflow-hidden rounded-full bg-gray-100">
-          <div
-            class="h-full rounded-full bg-gray-800 transition-all"
-            :style="{ width: `${Math.min(((quota?.reposts_today ?? 0) / 2) * 100, 100)}%` }"
-          ></div>
-        </div>
-      </div>
-
-      <div class="apple-card flex items-center gap-3 p-5" :class="quota?.locked ? 'border-red-300 bg-red-50' : 'bg-gray-50'">
-        <i
-          class="fa-solid text-2xl"
-          :class="quota?.locked ? 'fa-shield-halved text-danger' : 'fa-shield-check text-success'"
-        />
-        <div>
-          <p class="font-bold" :class="quota?.locked ? 'text-red-900' : 'text-gray-800'">
-            {{ quota?.locked ? '今日配额已锁定' : '配额安全' }}
-          </p>
-          <p class="mt-1 text-xs text-gray-500">上新 + 重发 ≥ 3 或重发 ≥ 2 时锁定</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="space-y-3">
       <div class="flex items-center justify-between">
         <div>
           <h2 class="text-lg font-black text-gray-900">优先动作</h2>
@@ -640,7 +592,7 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">
               <button
                 class="btn btn-danger btn-sm"
-                :disabled="!dataStatus?.available || !!quota?.locked || !checklistFor(item.itemId).confirmed || !!actionKey"
+                :disabled="!dataStatus?.available || !checklistFor(item.itemId).confirmed || !!actionKey"
                 @click="confirmOfflineAction(item)"
               >
                 <i class="fa-solid" :class="actionKey === `offline:${item.itemId}` ? 'fa-circle-notch animate-spin' : 'fa-arrow-down'" />
@@ -825,7 +777,7 @@ onUnmounted(() => {
               <p class="mt-1 font-mono text-sm font-black text-amber-950">{{ countdown(item) }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <button class="btn btn-primary btn-sm" :disabled="!repostReady(item) || !!quota?.locked || !!actionKey" @click="openRepost(item)">
+              <button class="btn btn-primary btn-sm" :disabled="!repostReady(item) || !!actionKey" @click="openRepost(item)">
                 <i class="fa-solid fa-circle-check" />确认重发
               </button>
               <button class="btn btn-outline btn-sm" :disabled="!!actionKey" @click="removeOfflineAction(item)">

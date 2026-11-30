@@ -6,7 +6,6 @@ import {
   diagnoseItems,
   emptyDiagnosis,
   formatIso,
-  formatLocalDay,
   parseDateTime,
   parseVitalityCache,
 } from './republish.js'
@@ -25,28 +24,6 @@ function normalizeState(payload) {
     pool: payload?.pool && typeof payload.pool === 'object' ? { ...payload.pool } : {},
     logs: [...logs],
     nextLogId,
-  }
-}
-
-function quotaCounts(state, now) {
-  const day = formatLocalDay(now)
-  const count = (action) =>
-    state.logs.filter((log) => log.action === action && String(log.createdAt || '').slice(0, 10) === day).length
-  return [count('NEW_LISTING'), count('REPOST')]
-}
-
-function assertQuotaAvailable(newListings, reposts) {
-  if (newListings + reposts >= 3 || reposts >= 2) {
-    throw new RepublishError('DAILY_LIMIT', '今日发排配额已达安全上限，建议明日再操作。')
-  }
-}
-
-function quotaView(newListings, reposts) {
-  return {
-    new_listings_today: newListings,
-    reposts_today: reposts,
-    remaining_suggested: Math.max(0, 3 - newListings - reposts),
-    locked: newListings + reposts >= 3 || reposts >= 2,
   }
 }
 
@@ -421,7 +398,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     }
     const protectedList = [...protectedMap.values()]
 
-    const [newListings, reposts] = quotaCounts(state, now)
     const retesting = stored
       .filter((row) => row.status === 'RETESTING')
       .map((row) => apiRow(row, { recovered: recoveredIds.has(row.itemId) }))
@@ -448,7 +424,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         fetched_at: cache.fetchedAt ?? null,
         age_hours: cache.ageHours ?? null,
       },
-      quota: quotaView(newListings, reposts),
       healthy_count: (diagnosed.healthy || []).length,
       pool_statuses: Object.fromEntries(stored.map((row) => [row.itemId, row.status])),
       top_action_queue: queue.slice(0, 4),
@@ -557,16 +532,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  async function recordNewListing(now = new Date()) {
-    return mutate(async (state) => {
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
-      log(state, { itemId: null, action: 'NEW_LISTING', now, remark: '用户确认记录一件真实上新' })
-      const [afterNew, afterReposts] = quotaCounts(state, now)
-      return quotaView(afterNew, afterReposts)
-    })
-  }
-
   async function confirmNewListing(itemId, extra = {}, now = new Date()) {
     const id = String(itemId || '').trim()
     if (!id) throw new RepublishError('ITEM_ID_MISSING', '缺少商品 ID，无法确认上新。')
@@ -581,8 +546,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       if (alreadyNew || alreadyRepostedTo) {
         return apiRow(state.pool[id] || { itemId: id })
       }
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
       const old = state.pool[id]
       const lineageId = old?.lineageId || id
       const repostRound = old?.republishRound || 0
@@ -641,8 +604,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       if (existing) {
         return apiRow(state.pool[nextId] || { itemId: nextId })
       }
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
       const old = state.pool[prevId]
       const lineageId = old?.lineageId || prevId
       const newRound = (old?.republishRound || 0) + 1
@@ -747,8 +708,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     const retestCandidate = diagnosed.retest_eligible.find((row) => row.itemId === itemId)
 
     return mutate(async (state) => {
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
       const row = state.pool[itemId]
       if (!row || row.status !== 'QUEUING') {
         throw new RepublishError('INVALID_STATE', '该商品不在排队状态，不能确认下架静置。')
@@ -890,8 +849,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       if (now.getTime() - offlinedAt.getTime() < 24 * 3_600_000) {
         throw new RepublishError('COOLDOWN_ACTIVE', '下架静置未满 24 小时，暂不能确认重发。')
       }
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
       if (state.pool[nextId]) {
         throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于重发履历中。')
       }
@@ -993,7 +950,6 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
   return {
     getDashboard,
     startOptimization,
-    recordNewListing,
     confirmNewListing,
     confirmCdpRepost,
     confirmOffline,

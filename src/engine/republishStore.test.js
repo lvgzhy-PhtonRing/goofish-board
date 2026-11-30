@@ -533,37 +533,40 @@ describe('startOptimization / retest', () => {
   })
 })
 
-describe('daily quota', () => {
-  it('enforces the total limit of three and resets at local midnight', async () => {
-    const { store, backend } = setup(NOW, [])
-    for (let minute = 0; minute < 3; minute += 1) {
-      await store.recordNewListing(new Date(NOW.getTime() + minute * 60_000))
-    }
-    await expect(store.recordNewListing(new Date(NOW.getTime() + 3 * 60_000))).rejects.toBeInstanceOf(
-      RepublishError,
-    )
-    const dashboard = await store.getDashboard(new Date(NOW.getTime() + 3 * 60_000))
-    expect(dashboard.quota).toEqual({
-      new_listings_today: 3,
-      reposts_today: 0,
-      remaining_suggested: 0,
-      locked: true,
-    })
-
-    const midnight = new Date(2026, 10, 23, 0, 0, 1)
-    const yesterday = new Date(2026, 10, 22, 23, 59, 59)
-    const fresh = setup(NOW, [])
-    await fresh.store.recordNewListing(yesterday)
-    const nextDay = await fresh.store.getDashboard(midnight)
-    expect(nextDay.quota.new_listings_today).toBe(0)
-    expect(nextDay.quota.reposts_today).toBe(0)
-    expect(nextDay.quota.remaining_suggested).toBe(3)
-    expect(nextDay.quota.locked).toBe(false)
-  })
-})
-
 describe('CDP new listing confirmation', () => {
-  it('confirms a real new listing once and counts it in quota', async () => {
+  it('allows five new listings and five reposts on the same day', async () => {
+    const offlinedAt = formatIso(new Date(NOW.getTime() - 24 * 3_600_000))
+    const initial = {
+      pool: Object.fromEntries(
+        Array.from({ length: 5 }, (_, i) => [
+          `off-${i}`,
+          {
+            itemId: `off-${i}`,
+            lineageId: `off-${i}`,
+            title: `off ${i}`,
+            status: 'OFFLINED',
+            republishRound: 0,
+            offlinedAt,
+          },
+        ]),
+      ),
+      logs: [],
+      nextLogId: 1,
+    }
+    const { store, backend } = setup(NOW, [], { initial })
+
+    for (let i = 0; i < 5; i += 1) {
+      await store.confirmNewListing(`nl-${i}`, {}, new Date(NOW.getTime() + i * 60_000))
+    }
+    for (let i = 0; i < 5; i += 1) {
+      await store.confirmRepost(`off-${i}`, `rp-${i}`, new Date(NOW.getTime() + (i + 5) * 60_000))
+    }
+
+    expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING')).toHaveLength(5)
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(5)
+  })
+
+  it('confirms a real new listing once', async () => {
     const { store, backend } = setup(NOW, [])
     const extra = { title: 'CDP New', price: '68.00', createTime: '2026-11-23 14:40:17', source: 'cdp' }
 
@@ -573,12 +576,9 @@ describe('CDP new listing confirmation', () => {
     expect(row.lineageId).toBe('new-1')
 
     const dashboard = await store.getDashboard(NOW)
-    expect(dashboard.quota.new_listings_today).toBe(1)
     expect(dashboard.protected.find((entry) => entry.itemId === 'new-1')).toBeTruthy()
 
     await store.confirmNewListing('new-1', extra, NOW)
-    const again = await store.getDashboard(NOW)
-    expect(again.quota.new_listings_today).toBe(1)
     expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-1')).toHaveLength(1)
     // W0-6：重复确认不改状态、不重置指标
     const after = pool(backend)['new-1']
@@ -601,7 +601,7 @@ describe('CDP new listing confirmation', () => {
     expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-x')).toHaveLength(1)
   })
 
-  it('confirms a repost with lineage and quota', async () => {
+  it('confirms a repost with lineage', async () => {
     const { store, backend } = setup(NOW, [])
     const extra = {
       title: 'CDP New 2',
@@ -619,9 +619,6 @@ describe('CDP new listing confirmation', () => {
     expect(row.republishRound).toBe(1)
     expect(pool(backend)['old-2'].status).toBe('REPOSTED')
 
-    const dashboard = await store.getDashboard(NOW)
-    expect(dashboard.quota.reposts_today).toBe(1)
-
     await store.confirmCdpRepost('new-2', 'old-2', extra, NOW)
     expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-2')).toHaveLength(1)
     // W0-6：重复确认不增加轮次、不把新商品改成 ARCHIVED
@@ -630,15 +627,6 @@ describe('CDP new listing confirmation', () => {
     expect(pool(backend)['new-2'].republishRound).toBe(1)
   })
 
-  it('applies the daily quota to CDP confirmations', async () => {
-    const { store } = setup(NOW, [])
-    for (let minute = 0; minute < 3; minute += 1) {
-      await store.confirmNewListing(`new-${minute}`, {}, new Date(NOW.getTime() + minute * 60_000))
-    }
-    await expect(
-      store.confirmNewListing('new-3', {}, new Date(NOW.getTime() + 3 * 60_000)),
-    ).rejects.toBeInstanceOf(RepublishError)
-  })
 })
 
 describe('offline / repost', () => {
@@ -679,7 +667,7 @@ describe('offline / repost', () => {
     )
   })
 
-  it('limits reposts to two per day and archives the second lineage round', async () => {
+  it('records multiple reposts per day and archives the second lineage round', async () => {
     const offlinedAt = formatIso(new Date(NOW.getTime() - 24 * 3_600_000))
     const initial = {
       pool: Object.fromEntries(
@@ -695,9 +683,7 @@ describe('offline / repost', () => {
 
     await store.confirmRepost('offlined-0', 'new-0', NOW)
     await store.confirmRepost('offlined-1', 'new-1', new Date(NOW.getTime() + 60_000))
-    await expect(
-      store.confirmRepost('offlined-2', 'new-2', new Date(NOW.getTime() + 120_000)),
-    ).rejects.toBeInstanceOf(RepublishError)
+    await store.confirmRepost('offlined-2', 'new-2', new Date(NOW.getTime() + 120_000))
 
     const secondDay = new Date(NOW.getTime() + 86_400_000)
     backend.payload.pool['round-one-item'] = {
@@ -713,7 +699,7 @@ describe('offline / repost', () => {
     const todayReposts = logs(backend).filter(
       (entry) => entry.action === 'REPOST' && entry.createdAt.slice(0, 10) === localDate(NOW),
     )
-    expect(todayReposts).toHaveLength(2)
+    expect(todayReposts).toHaveLength(3)
   })
 
   it('rejects a new id already present in the current cache', async () => {

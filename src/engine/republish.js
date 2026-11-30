@@ -54,7 +54,7 @@ export function formatIso(date) {
   )
 }
 
-/** 本地日期 YYYY-MM-DD（用于每日配额）。 */
+/** 本地日期 YYYY-MM-DD。 */
 export function formatLocalDay(date) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
