@@ -171,6 +171,17 @@ export async function fetchLatestSnapshot(config, session, onSession) {
   return rows?.[0] || null
 }
 
+export async function fetchSnapshotSeries(config, session, onSession, limit = 30) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_snapshots?deleted_at=is.null&window_start=not.is.null&order=fetched_at.asc&limit=${limit}&select=fetched_at,window_start,window_end,payload`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
 export async function fetchSnapshots(config, session, onSession, limit = 30) {
   const rows = await rest(
     config,

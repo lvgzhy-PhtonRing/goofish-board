@@ -7,6 +7,7 @@ import { computeCtrLines } from '../../engine/ctrThreshold.js'
 import { sourceMeta } from '../../services/dataSources.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
 import ProductThumb from '../../components/ProductThumb.vue'
+import ProductDrawer from '../../components/ProductDrawer.vue'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -20,6 +21,7 @@ const payload = ref(null)
 const shopStatus = ref(null)
 const events = ref([])
 const snapshotRange = ref(null)
+const drawerItem = ref('')
 const sortKey = ref('exposure')
 const sortDir = ref('desc')
 const keyword = ref('')
@@ -341,7 +343,7 @@ onMounted(load)
                 <i class="fa-solid fa-magnifying-glass mr-2" />没有匹配的商品
               </td>
             </tr>
-            <tr v-for="item in items" v-else :key="item.itemId">
+            <tr v-for="item in items" v-else :key="item.itemId" class="cursor-pointer" @click="drawerItem = item.itemId">
               <td v-for="column in visibleColumns" :key="column.key" :class="alignClass(column)" :title="column.key === 'title' ? item.title : undefined">
                 <template v-if="column.key === 'title'">
                   <div class="flex items-center gap-2">
@@ -388,5 +390,14 @@ onMounted(load)
         </table>
       </div>
     </template>
+
+    <ProductDrawer
+      :config="config"
+      :session="session"
+      :on-session="onSession"
+      :open="!!drawerItem"
+      :item-id="drawerItem"
+      @close="drawerItem = ''"
+    />
   </div>
 </template>
