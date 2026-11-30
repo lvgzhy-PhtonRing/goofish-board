@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { fetchEvents } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { eventSourceMeta } from '../../services/dataSources.js'
+import { mergeEvents } from '../../services/eventMerge.js'
 import { createCloudStore } from '../../services/cloudState.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
 import PendingPanel from '../republish/PendingPanel.vue'
@@ -191,7 +192,7 @@ async function load() {
       fetchEvents(props.config, props.session, props.onSession || undefined),
       loadRow(props.config, 'goofish_vitality', props.session, { onSession: props.onSession || undefined }),
     ])
-    events.value = eventRows || []
+    events.value = mergeEvents(eventRows || [])
     const meta = {}
     for (const entry of vitality?.payload?.vitality || []) {
       if (!entry?.itemId) continue
