@@ -92,6 +92,11 @@ function setup(now, items, { initial = null, cacheOptions = {} } = {}) {
     readState: backend.readState,
     writeState: backend.writeState,
     readVitality: async () => vitality,
+    // 测试固定阈值（等价于 20+ 件样本）；生产由 readShopStatus + computeCtrLines 计算
+    readShopStatus: async () => ({
+      payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+      lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+    }),
   })
   return {
     backend,
@@ -853,6 +858,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     const dashboard = await store.getDashboard(NOW)
@@ -869,6 +878,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     await expect(store.getDashboard(NOW)).rejects.toMatchObject({ code: 'CLOUD_REVISION_CONFLICT' })
@@ -882,6 +895,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     await store.getDashboard(NOW)

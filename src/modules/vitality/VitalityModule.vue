@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
+import { computeCtrLines } from '../../engine/ctrThreshold.js'
 import { sourceMeta } from '../../services/dataSources.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
 import ProductThumb from '../../components/ProductThumb.vue'
@@ -46,6 +47,10 @@ const vitalityStatus = computed(() =>
   buildVitalityStatus(payload.value?.vitality || [], shopStatus.value, events.value),
 )
 const statusAvailable = computed(() => vitalityStatus.value.cdpAvailable)
+const ctrLines = computed(() => {
+  const onSaleIds = statusAvailable.value ? vitalityStatus.value.onSaleIds : null
+  return computeCtrLines(payload.value?.vitality || [], onSaleIds)
+})
 const onSaleCount = computed(() =>
   statusAvailable.value ? totalCount.value - vitalityStatus.value.missingCount : 0,
 )
@@ -120,8 +125,12 @@ function conversionTone(item) {
 
 function ctrTone(item) {
   if (item.metricsMissing || item.ctr === null) return 'text-gray-300'
-  if (item.ctr < 0.8) return 'text-danger'
-  if (item.ctr < 1.5) return 'text-warning'
+  const exposure = parseNumber(item.exposure)
+  if (exposure === null || exposure < 100) return 'text-gray-400'
+  const lines = ctrLines.value
+  if (!lines.available) return 'text-gray-400'
+  if (item.ctr < lines.veryLow) return 'text-danger'
+  if (item.ctr < lines.low) return 'text-warning'
   return 'text-success'
 }
 

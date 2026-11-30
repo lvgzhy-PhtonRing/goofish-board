@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { createCloudStore } from '../../services/cloudState.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
+import { lineReasonText } from '../../engine/ctrThreshold.js'
 import { fetchShopStatus, insertEvent } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
@@ -434,6 +435,20 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
+
+    <section v-if="dashboard?.ctr_lines" class="apple-card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs">
+      <template v-if="dashboard.ctr_lines.available">
+        <span class="font-bold text-gray-700">点击率阈值（本店分布）</span>
+        <span>偏低线 <strong class="text-gray-900">{{ dashboard.ctr_lines.low.toFixed(2) }}%</strong></span>
+        <span>很低线 <strong class="text-gray-900">{{ dashboard.ctr_lines.veryLow.toFixed(2) }}%</strong></span>
+        <span>样本 <strong class="text-gray-900">{{ dashboard.ctr_lines.sampleSize }}</strong> 件</span>
+        <span v-if="dashboard.ctr_lines.stale" class="rounded bg-amber-50 px-2 py-0.5 font-bold text-amber-700">清单较旧</span>
+      </template>
+      <template v-else>
+        <span class="font-bold text-gray-700">点击率阈值暂不可用</span>
+        <span class="text-gray-500">{{ lineReasonText(dashboard.ctr_lines.reason) }}</span>
+      </template>
+    </section>
 
     <section
       v-if="dataStatus && !dataStatus.available"

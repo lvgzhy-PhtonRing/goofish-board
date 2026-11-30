@@ -1,4 +1,6 @@
 // 自动化数据通道：待确认项与生命周期事件（多行表查询）。
+import { ensureSession } from './supabaseClient.js'
+
 const FETCH_TIMEOUT_MS = 20_000
 
 async function rest(config, session, path, options = {}, onSession) {
@@ -98,9 +100,15 @@ export async function fetchShopMetrics(config, session, onSession, limit = 30) {
 }
 
 export async function fetchShopStatus(config, session, onSession) {
+  let nextSession = session
+  try {
+    nextSession = await ensureSession(config, session, onSession)
+  } catch {
+    nextSession = session
+  }
   const rows = await rest(
     config,
-    session,
+    nextSession,
     'goofish_shop_status?complete=eq.true&order=created_at.desc&limit=1&select=payload,captured_at,count',
     {},
     onSession,
