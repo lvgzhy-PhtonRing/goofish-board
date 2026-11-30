@@ -505,7 +505,7 @@ onUnmounted(() => {
       <button class="btn btn-outline btn-sm" @click="selectTab && selectTab('archive')">去处理</button>
     </section>
 
-    <section class="grid gap-3 md:grid-cols-3">
+    <section class="space-y-3">
       <div class="flex items-center justify-between">
         <div>
           <h2 class="text-lg font-black text-gray-900">优先动作</h2>
