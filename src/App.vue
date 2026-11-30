@@ -5,6 +5,7 @@ import StatusBar from './components/StatusBar.vue'
 import ActionDialog from './components/ActionDialog.vue'
 import LoginPanel from './components/LoginPanel.vue'
 import TrendModule from './modules/trend/TrendModule.vue'
+import ProductDrawer from './components/ProductDrawer.vue'
 import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
 import ArchiveModule from './modules/archive/ArchiveModule.vue'
@@ -34,6 +35,10 @@ provide('selectTab', (tab) => {
 provide('openAction', (preset = {}) => {
   actionPreset.value = preset
   actionOpen.value = true
+})
+const drawerItem = ref('')
+provide('openProduct', (itemId) => {
+  drawerItem.value = String(itemId || '')
 })
 const config = ref(null)
 const configError = ref('')
@@ -166,6 +171,14 @@ onMounted(() => {
           :preset="actionPreset"
           @close="actionOpen = false"
           @saved="actionOpen = false"
+        />
+        <ProductDrawer
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+          :open="!!drawerItem"
+          :item-id="drawerItem"
+          @close="drawerItem = ''"
         />
         <TrendModule
           v-if="currentTab === 'trend'"
