@@ -10,7 +10,17 @@ function eventKey(event) {
  */
 export function buildVitalityStatus(items = [], shopStatus = null, events = []) {
   const cdpItems = Array.isArray(shopStatus?.payload?.items) ? shopStatus.payload.items : null
-  const cdpAvailable = Boolean(cdpItems && shopStatus?.payload?.complete !== false)
+  const snapshotEmpty = Array.isArray(cdpItems) && cdpItems.length === 0
+  const cdpAvailable = Boolean(
+    cdpItems && cdpItems.length > 0 && shopStatus?.payload?.complete !== false,
+  )
+  const reason = !cdpItems
+    ? 'STATUS_UNAVAILABLE'
+    : snapshotEmpty
+      ? 'EMPTY_SNAPSHOT'
+      : shopStatus?.payload?.complete === false
+        ? 'INCOMPLETE_SNAPSHOT'
+        : null
   const onSaleIds = new Set((cdpItems || []).map((item) => String(item?.itemId || '')).filter(Boolean))
   const vitalityIds = new Set((items || []).map((item) => String(item?.itemId || '')).filter(Boolean))
 
@@ -58,6 +68,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
 
   return {
     cdpAvailable,
+    reason,
     onSaleIds,
     statusById,
     cdpCount: onSaleIds.size,

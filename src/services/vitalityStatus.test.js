@@ -33,7 +33,7 @@ describe('buildVitalityStatus', () => {
   it('prefers a sold event over an offline event', () => {
     const result = buildVitalityStatus(
       [item('x')],
-      shopStatus([]),
+      shopStatus(['other']),
       [
         { item_id: 'x', type: 'offline', occurred_at: '2026-11-23T00:00:00+08:00', data: {} },
         { item_id: 'x', type: 'sold', occurred_at: '2026-11-22T00:00:00+08:00', data: {} },
@@ -41,6 +41,21 @@ describe('buildVitalityStatus', () => {
     )
 
     expect(result.statusById.get('x').key).toBe('sold')
+  })
+
+  it('treats an empty snapshot as unavailable instead of marking everything missing', () => {
+    const result = buildVitalityStatus(
+      [item('a'), item('b')],
+      { payload: { complete: true, items: [] } },
+      [],
+    )
+
+    expect(result.cdpAvailable).toBe(false)
+    expect(result.reason).toBe('EMPTY_SNAPSHOT')
+    expect(result.missingCount).toBe(0)
+    expect(result.statusById.get('a').key).toBe('unknown')
+    expect(result.statusById.get('a').label).toBe('—')
+    expect(result.statusById.get('b').key).toBe('unknown')
   })
 
   it('counts CDP items that are not in the vitality payload', () => {

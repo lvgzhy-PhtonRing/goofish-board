@@ -239,7 +239,7 @@ onMounted(load)
           CDP 抓取 {{ shopStatus?.captured_at || '—' }}
         </span>
         <span v-else class="rounded-md bg-amber-50 px-2 py-0.5 text-amber-800">
-          尚未抓取 CDP 在售清单
+          {{ vitalityStatus.reason === 'EMPTY_SNAPSHOT' ? '最近一次在售清单为空，未用于判断状态' : '尚未抓取 CDP 在售清单' }}
         </span>
         <span v-if="statusAvailable && vitalityStatus.newCdpCount" class="rounded-md bg-sky-50 px-2 py-0.5 text-sky-700">
           CDP 新品 {{ vitalityStatus.newCdpCount }} 件未进 Excel
