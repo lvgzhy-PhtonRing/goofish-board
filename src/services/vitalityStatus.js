@@ -62,10 +62,29 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     statusById.set(itemId, { key: 'missing', label: 'CDP 已无' })
   }
 
+  // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
+  // 只保留近 30 天的事件，避免把几个月前的历史售出全部算进来
+  const RECENT_MS = 30 * 24 * 3600 * 1000
+  const latestMs = (() => {
+    let max = 0
+    for (const event of eventById.values()) {
+      const t = Date.parse(String(event.occurred_at || ''))
+      if (Number.isFinite(t) && t > max) max = t
+    }
+    return max
+  })()
+  const withinRecent = (event) => {
+    if (!latestMs) return false
+    const t = Date.parse(String(event?.occurred_at || ''))
+    if (!Number.isFinite(t)) return false
+    return latestMs - t <= RECENT_MS
+  }
+
   const missingExtra = []
   for (const [itemId, event] of eventById.entries()) {
     if (vitalityIds.has(itemId)) continue
     if (onSaleIds.has(itemId)) continue
+    if (!withinRecent(event)) continue
     const data = event?.data || {}
     missingExtra.push({
       itemId,
@@ -75,9 +94,11 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     })
   }
 
-  const missingCount = cdpAvailable
-    ? (items || []).filter((item) => !onSaleIds.has(String(item?.itemId || ''))).length + missingExtra.length
+  // 活力列表内的缺失（差集），与合成行分开计数
+  const missingVitalityCount = cdpAvailable
+    ? (items || []).filter((item) => !onSaleIds.has(String(item?.itemId || ''))).length
     : 0
+  const missingCount = cdpAvailable ? missingVitalityCount + missingExtra.length : 0
 
   return {
     cdpAvailable,
@@ -86,6 +107,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     statusById,
     cdpCount: onSaleIds.size,
     missingCount,
+    missingVitalityCount,
     missingExtra,
     newCdpCount: cdpItems
       ? (cdpItems || []).filter((item) => !vitalityIds.has(String(item?.itemId || ''))).length

@@ -64,7 +64,7 @@ const ctrLines = computed(() => {
   return computeCtrLines(payload.value?.vitality || [], onSaleIds)
 })
 const onSaleCount = computed(() =>
-  statusAvailable.value ? totalCount.value - vitalityStatus.value.missingCount : 0,
+  statusAvailable.value ? totalCount.value - vitalityStatus.value.missingVitalityCount : 0,
 )
 const groupTabs = computed(() => {
   if (!statusAvailable.value) return [{ key: 'all', label: '全部', count: totalCount.value }]
@@ -76,7 +76,12 @@ const groupTabs = computed(() => {
 })
 
 const items = computed(() => {
-  let list = Array.isArray(payload.value?.vitality) ? [...payload.value.vitality] : []
+  // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
+  // 提前合并，让关键词搜索与 tab 过滤都能作用
+  const status = vitalityStatus.value
+  const extras = statusAvailable.value && activeGroup.value !== 'onsale' ? status.missingExtra || [] : []
+  const extraRows = extras.map((extra) => ({ ...extra, metricsMissing: true }))
+  let list = Array.isArray(payload.value?.vitality) ? [...payload.value.vitality, ...extraRows] : []
   const text = keyword.value.trim().toLowerCase()
   if (text) {
     const priceText = text.replace(/[¥￥\s,]/g, '')
@@ -88,7 +93,7 @@ const items = computed(() => {
     })
   }
   if (statusAvailable.value && activeGroup.value !== 'all') {
-    const onSale = vitalityStatus.value.onSaleIds
+    const onSale = status.onSaleIds
     list = list.filter((item) =>
       activeGroup.value === 'onsale' ? onSale.has(String(item.itemId || '')) : !onSale.has(String(item.itemId || '')),
     )
@@ -97,15 +102,9 @@ const items = computed(() => {
     const exposure = parseNumber(item.exposure)
     const views = parseNumber(item.viewCount)
     const ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
-    const cdpStatus = vitalityStatus.value.statusById.get(String(item.itemId || ''))
+    const cdpStatus = item.cdpStatus || status.statusById.get(String(item.itemId || ''))
     return { ...item, ctr, cdpStatus }
   })
-  // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
-  if (statusAvailable.value && activeGroup.value !== 'onsale') {
-    for (const extra of vitalityStatus.value.missingExtra || []) {
-      list.push({ ...extra, ctr: null })
-    }
-  }
   const key = sortKey.value
   const dir = sortDir.value === 'asc' ? 1 : -1
   list.sort((a, b) => {
