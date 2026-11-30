@@ -319,11 +319,37 @@ function daysInPool(item) {
   return Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 86_400_000)) : 0
 }
 
+const ctrLines = computed(() => dashboard.value?.ctr_lines || null)
+
+const lowLineText = computed(() => {
+  const lines = ctrLines.value
+  if (!lines?.available) return '偏低线（暂不可用）'
+  return `偏低线 ${lines.low.toFixed(2)}%`
+})
+
+function ctrLevel(item) {
+  if (item.metricsMissing) return 'unknown'
+  const lines = ctrLines.value
+  if (!lines?.available) return 'unknown'
+  if (item.ctr7d < lines.veryLow) return 'danger'
+  if (item.ctr7d < lines.low) return 'warning'
+  return 'success'
+}
+
+const CTR_TONE = { danger: 'text-danger', warning: 'text-warning', success: 'text-success', unknown: 'text-gray-400' }
+const CTR_CARD = {
+  danger: 'border-red-200 bg-red-50',
+  warning: 'border-amber-200 bg-amber-50',
+  success: 'border-emerald-200 bg-emerald-50',
+  unknown: 'border-gray-200 bg-gray-50',
+}
+
 function ctrTone(item) {
-  if (item.metricsMissing) return 'text-gray-400'
-  if (item.ctr7d < 0.8) return 'text-danger'
-  if (item.ctr7d < 1.5) return 'text-warning'
-  return 'text-success'
+  return CTR_TONE[ctrLevel(item)]
+}
+
+function ctrCardClass(item) {
+  return CTR_CARD[ctrLevel(item)]
 }
 
 function countdown(item) {
@@ -485,10 +511,10 @@ onUnmounted(() => {
       <div class="mt-3 space-y-2 text-xs leading-relaxed text-gray-600">
         <p><strong>分层规则（按近 7 天曝光与点击率）：</strong></p>
         <ul class="list-disc space-y-1 pl-5">
-          <li><strong>高曝光低点击</strong>（曝光 ≥1000 且点击率 &lt;0.8%）：彻底重做首图+标题后重发</li>
-          <li><strong>正常衰退</strong>（曝光 100–1000 且点击率 &lt;1.5%）：换首图/标题 + 小幅降价后重发</li>
-          <li><strong>待激活</strong>（曝光 &lt;100）：先补全标题关键词 + 换首图，再重发</li>
-          <li><strong>点击健康</strong>（曝光 ≥1000 且点击率 ≥0.8%，或曝光 100–1000 且点击率 ≥1.5%）：不重发，建议改价格/详情</li>
+          <li><strong>高曝光低点击</strong>（曝光 ≥1000 且点击率 &lt;{{ lowLineText }}）：彻底重做首图+标题后重发</li>
+          <li><strong>正常衰退</strong>（曝光 100–1000 且点击率 &lt;{{ lowLineText }}）：换首图/标题 + 小幅降价后重发</li>
+          <li><strong>待激活</strong>（曝光 &lt;100，不依赖阈值）：先补全标题关键词 + 换首图，再重发</li>
+          <li><strong>点击健康</strong>（曝光 ≥100 且点击率 ≥{{ lowLineText }}）：不重发，建议改价格/详情</li>
         </ul>
         <p><strong>排队顺序：</strong>入池成员按分层规则确定；「排队中」与「优先动作」按重发更新指数（权重）降序展示。</p>
         <p><strong>重发约束（平台规则）：</strong></p>
@@ -568,7 +594,7 @@ onUnmounted(() => {
               </div>
               <div
                 class="rounded-lg border p-2"
-                :class="item.metricsMissing ? 'border-gray-200 bg-gray-50' : item.ctr7d < 0.8 ? 'border-red-200 bg-red-50' : item.ctr7d < 1.5 ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50'"
+                :class="ctrCardClass(item)"
               >
                 <p class="text-[10px] font-bold uppercase text-gray-400">点击率</p>
                 <p class="mt-1 font-mono text-sm font-black" :class="ctrTone(item)">
