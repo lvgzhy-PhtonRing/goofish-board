@@ -53,14 +53,20 @@ function marksFor(key) {
       const bucket = props.dayEvents[point.day]
       const list = bucket?.[key] || []
       if (!list.length) return null
-      return {
+      // 按类型分组，每个类型独立一个徽章
+      const counts = new Map()
+      for (const entry of list) {
+        counts.set(entry.type, (counts.get(entry.type) || 0) + 1)
+      }
+      return [...counts.entries()].map(([type, count]) => ({
         day: point.day,
         index,
-        count: list.length,
-        types: [...new Set(list.map((entry) => entry.type))],
-      }
+        type,
+        count,
+      }))
     })
     .filter(Boolean)
+    .flat()
 }
 
 const actionMarks = computed(() => marksFor('actions'))
@@ -77,24 +83,28 @@ const promoStartMarks = computed(() => {
   return [...map.values()]
 })
 
-// 同一天多个动作上下堆叠：每个 index 分配 slot 0 / 1（促销优先占上行）
-const slotByIndex = computed(() => {
+// 同一天多个徽章上下堆叠：promo 占最上行，动作按类型顺序往下排
+const slotsByIndex = computed(() => {
   const map = new Map()
-  const assign = (index, key) => {
-    if (!map.has(index)) map.set(index, {})
-    const slots = map.get(index)
-    if (slots[key] === undefined) slots[key] = Object.keys(slots).length
-    return slots[key]
+  const key = (index, type) => `${index}::${type}`
+  const nextSlot = (index) => {
+    const cur = map.get(index) || 0
+    map.set(index, cur + 1)
+    return cur
   }
-  for (const mark of promoStartMarks.value) assign(mark.index, 'promo')
-  for (const mark of actionMarks.value) assign(mark.index, 'action')
-  return map
+  const slots = new Map()
+  for (const mark of promoStartMarks.value) {
+    slots.set(key(mark.index, mark.type || 'promo'), nextSlot(mark.index))
+  }
+  for (const mark of actionMarks.value) {
+    slots.set(key(mark.index, mark.type), nextSlot(mark.index))
+  }
+  return { slots, key }
 })
-function slotOf(index, key) {
-  return slotByIndex.value.get(index)?.[key] ?? 0
-}
-function slotY(index, key) {
-  return LANES.action + slotOf(index, key) * 24
+function slotY(index, type) {
+  const { slots, key } = slotsByIndex.value
+  const slot = slots.get(key(index, type)) || 0
+  return LANES.action + slot * 24
 }
 const selectedIndex = computed(() =>
   props.series.findIndex((point) => point.day === props.selected),
@@ -154,11 +164,11 @@ function selectPoint(point) {
         </text>
       </g>
 
-      <g v-for="mark in actionMarks" :key="`action${mark.day}`">
-        <circle :cx="x(mark.index)" :cy="slotY(mark.index, 'action')" r="9" fill="#0066cc" />
+      <g v-for="mark in actionMarks" :key="`action${mark.day}${mark.type}`">
+        <circle :cx="x(mark.index)" :cy="slotY(mark.index, mark.type)" r="9" fill="#0066cc" />
         <text
           :x="x(mark.index)"
-          :y="slotY(mark.index, 'action') + 4"
+          :y="slotY(mark.index, mark.type) + 4"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
         >
