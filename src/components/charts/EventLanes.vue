@@ -130,6 +130,9 @@ const eventIndices = computed(() =>
 )
 const hitWidth = computed(() => plotW / Math.max(props.series.length - 1, 1))
 
+// 今天（最后真实日）横坐标，右侧 3 天为空白尾巴
+const tailStartX = computed(() => x(props.series.length - 1))
+
 function selectPoint(point) {
   emit('select', point.day)
 }
@@ -138,6 +141,23 @@ function selectPoint(point) {
 <template>
   <div class="relative">
     <svg :viewBox="`0 0 ${W} ${H}`" class="w-full" role="img">
+      <!-- 尾部 3 天空白区底色 -->
+      <rect
+        :x="tailStartX"
+        y="0"
+        :width="Math.max(0, W - PAD.right - tailStartX)"
+        :height="H - 16"
+        fill="#f9fafb"
+      />
+      <line
+        :x1="tailStartX"
+        :x2="tailStartX"
+        :y1="0"
+        :y2="H - 16"
+        stroke="#d1d5db"
+        stroke-dasharray="2 3"
+      />
+
       <!-- 事件日纵向虚线 -->
       <line
         v-for="index in eventIndices"
@@ -183,8 +203,8 @@ function selectPoint(point) {
         </text>
         <text
           :x="x(mark.index) + 13"
-          :y="slotY(mark.index, mark.type) + 4"
-          class="fill-gray-500 text-[9px]"
+          :y="slotY(mark.index, mark.type) + 3"
+          class="fill-gray-500 text-[8px]"
         >
           {{ typeLabel(mark.type) }}
         </text>
@@ -203,8 +223,8 @@ function selectPoint(point) {
         </text>
         <text
           :x="x(mark.index) + 13"
-          :y="slotY(mark.index, 'promo') + 4"
-          class="fill-gray-500 text-[9px]"
+          :y="slotY(mark.index, 'promo') + 3"
+          class="fill-gray-500 text-[8px]"
         >
           超级擦亮
         </text>

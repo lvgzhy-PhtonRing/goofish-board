@@ -141,6 +141,9 @@ const labels = computed(() =>
 
 const hitWidth = computed(() => plotW / Math.max(props.series.length - 1, 1))
 
+// 今天（最后真实日）的横坐标，右侧 3 天为空白尾巴
+const tailStartX = computed(() => x(props.series.length - 1))
+
 function viewValue(value) {
   return value === null || value === undefined ? '—' : value
 }
@@ -172,6 +175,23 @@ function selectPoint(point) {
       >
         {{ tick }}
       </text>
+
+      <!-- 尾部 3 天空白区：底色区分，提示右侧无数据 -->
+      <rect
+        :x="tailStartX"
+        :y="PAD.top"
+        :width="Math.max(0, W - PAD.right - tailStartX)"
+        :height="plotH"
+        fill="#f9fafb"
+      />
+      <line
+        :x1="tailStartX"
+        :x2="tailStartX"
+        :y1="PAD.top"
+        :y2="PAD.top + plotH"
+        stroke="#d1d5db"
+        stroke-dasharray="2 3"
+      />
 
       <!-- 事件日纵向贯穿虚线 -->
       <line
@@ -265,6 +285,14 @@ function selectPoint(point) {
         :y1="CH - 12"
         :y2="CH - 12"
         stroke="#f3f4f6"
+      />
+      <!-- 尾部空白区 -->
+      <rect
+        :x="tailStartX"
+        y="0"
+        :width="Math.max(0, W - PAD.right - tailStartX)"
+        :height="CH"
+        fill="#f9fafb"
       />
       <text
         v-for="tick in chatTicks"
