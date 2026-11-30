@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import AppSidebar from './components/AppSidebar.vue'
+import StatusBar from './components/StatusBar.vue'
 import LoginPanel from './components/LoginPanel.vue'
 import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
@@ -116,6 +117,7 @@ onMounted(boot)
         @logout="handleLogout"
       />
       <main class="flex-1 overflow-y-auto p-6">
+        <StatusBar :config="config" :session="session" :on-session="onSession" />
         <VitalityModule
           v-if="currentTab === 'vitality'"
           :config="config"

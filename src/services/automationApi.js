@@ -115,3 +115,86 @@ export async function fetchShopStatus(config, session, onSession) {
   )
   return rows?.[0] || null
 }
+
+// ---------- 抓取指令与心跳（W1-1） ----------
+
+export async function fetchHeartbeat(config, session, onSession) {
+  const rows = await rest(
+    config,
+    session,
+    'goofish_heartbeat?select=payload,updated_at&limit=1',
+    {},
+    onSession,
+  )
+  return rows?.[0] || null
+}
+
+export async function fetchLatestCommand(config, session, onSession) {
+  const rows = await rest(
+    config,
+    session,
+    'goofish_commands?type=eq.capture&order=created_at.desc&limit=1&select=id,status,progress,error,created_at,expires_at',
+    {},
+    onSession,
+  )
+  return rows?.[0] || null
+}
+
+export async function fetchLatestSnapshot(config, session, onSession) {
+  const rows = await rest(
+    config,
+    session,
+    'goofish_snapshots?deleted_at=is.null&window_start=not.is.null&order=fetched_at.desc&limit=1&select=fetched_at,window_start,window_end,source_file,item_count',
+    {},
+    onSession,
+  )
+  return rows?.[0] || null
+}
+
+export async function hasCaptureSucceededSince(config, session, sinceIso, onSession) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_captures?ok=eq.true&started_at=gte.${encodeURIComponent(sinceIso)}&select=id&limit=1`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) && rows.length > 0
+}
+
+export async function expirePendingCaptures(config, session, onSession) {
+  const now = new Date().toISOString()
+  await rest(
+    config,
+    session,
+    `goofish_commands?status=eq.pending&expires_at=lt.${encodeURIComponent(now)}`,
+    { method: 'PATCH', body: JSON.stringify({ status: 'expired' }) },
+    onSession,
+  )
+}
+
+export async function createCaptureCommand(config, session, onSession) {
+  const ownerId = session?.user?.id
+  if (!ownerId) throw new Error('未登录，无法请求抓取')
+  await expirePendingCaptures(config, session, onSession)
+  try {
+    const rows = await rest(
+      config,
+      session,
+      'goofish_commands',
+      {
+        method: 'POST',
+        body: JSON.stringify([{ owner_id: ownerId, type: 'capture', params: {} }]),
+      },
+      onSession,
+    )
+    return { queued: true, row: rows?.[0] || null }
+  } catch (error) {
+    const message = String(error?.message || '')
+    // 唯一索引冲突（已有一条待执行抓取）视为已排队
+    if (message.includes('23505') || message.includes('duplicate') || message.includes('conflict')) {
+      return { queued: true, row: null }
+    }
+    throw error
+  }
+}
