@@ -13,7 +13,8 @@ const props = defineProps({
 const emit = defineEmits(['select', 'toggle-results'])
 
 const W = 1000
-const H = 96const PAD = { left: 56, right: 20 }
+const H = 96
+const PAD = { left: 56, right: 20 }
 const plotW = W - PAD.left - PAD.right
 const LANES = { promo: 8, action: 36, result: 86 }
 const hover = ref(null)
