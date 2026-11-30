@@ -7,6 +7,7 @@ import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
 import ArchiveModule from './modules/archive/ArchiveModule.vue'
 import ShopModule from './modules/shop/ShopModule.vue'
+import DataCenterModule from './modules/data/DataCenterModule.vue'
 import {
   hasValidSession,
   isCloudConfigReady,
@@ -138,6 +139,12 @@ onMounted(boot)
         />
         <ShopModule
           v-else-if="currentTab === 'shop'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <DataCenterModule
+          v-else-if="currentTab === 'data'"
           :config="config"
           :session="session"
           :on-session="onSession"

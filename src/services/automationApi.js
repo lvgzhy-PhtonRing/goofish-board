@@ -151,6 +151,41 @@ export async function fetchLatestSnapshot(config, session, onSession) {
   return rows?.[0] || null
 }
 
+export async function fetchSnapshots(config, session, onSession, limit = 30) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_snapshots?order=fetched_at.desc&limit=${limit}&select=id,fetched_at,item_count,window_start,window_end,source_file,deleted_at`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
+export async function fetchCaptures(config, session, onSession, limit = 20) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_captures?order=started_at.desc&limit=${limit}&select=id,trigger,started_at,finished_at,ok,reason,counts`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
+export async function createCommand(config, session, type, params, onSession) {
+  const ownerId = session?.user?.id
+  if (!ownerId) throw new Error('未登录，无法发起指令')
+  const rows = await rest(
+    config,
+    session,
+    'goofish_commands',
+    { method: 'POST', body: JSON.stringify([{ owner_id: ownerId, type, params }]) },
+    onSession,
+  )
+  return rows?.[0] || null
+}
+
 export async function hasCaptureSucceededSince(config, session, sinceIso, onSession) {
   const rows = await rest(
     config,
