@@ -196,7 +196,20 @@ const selectedCards = computed(() => {
       today: new Date(),
     })
     const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
-    return { itemId, events, event, result, title: meta?.title || '' }
+    const eventTitle = events
+      .map((entry) => entry.data?.title)
+      .find((title) => title)
+    const eventPic = events
+      .map((entry) => entry.data?.picUrl)
+      .find((pic) => pic)
+    return {
+      itemId,
+      events,
+      event,
+      result,
+      title: meta?.title || eventTitle || '',
+      picUrl: meta?.picUrl || eventPic || '',
+    }
   })
 })
 
@@ -232,10 +245,36 @@ const selectedItemIds = computed(() => {
   for (const id of selectedPromoItems.value) ids.add(id)
   return [...ids].slice(0, 12)
 })
+const eventMetaByItem = computed(() => {
+  const map = new Map()
+  const list = dayEvents.value.byDay[selected.value]?.actions || []
+  for (const event of list) {
+    const itemId = String(event.item_id || '')
+    if (!itemId || map.has(itemId)) continue
+    map.set(itemId, {
+      title: event.data?.title || '',
+      picUrl: event.data?.picUrl || '',
+    })
+  }
+  return map
+})
+function thumbPic(itemId) {
+  const id = String(itemId)
+  return (
+    itemList.value.find((entry) => String(entry.itemId) === id)?.picUrl ||
+    eventMetaByItem.value.get(id)?.picUrl ||
+    ''
+  )
+}
 const selectedPromoCards = computed(() =>
   selectedPromoItems.value.map((itemId) => {
     const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
-    return { itemId, title: meta?.title || '', picUrl: meta?.picUrl || '' }
+    const eventMeta = eventMetaByItem.value.get(itemId) || {}
+    return {
+      itemId,
+      title: meta?.title || eventMeta.title || '',
+      picUrl: meta?.picUrl || eventMeta.picUrl || '',
+    }
   }),
 )
 
@@ -432,7 +471,7 @@ onMounted(load)
           >
             <ProductThumb
               :item-id="itemId"
-              :pic-url="itemList.find((entry) => String(entry.itemId) === itemId)?.picUrl || ''"
+              :pic-url="thumbPic(itemId)"
               :base="config.supabaseUrl"
               :size="36"
             />
