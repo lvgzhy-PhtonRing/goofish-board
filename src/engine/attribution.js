@@ -1,5 +1,7 @@
 // 归因计算（纯函数）：基线/效果窗口、对照校正、状态判定。
 // 快照输入统一为 { windowStart, windowEnd, rows[], deletedAt? }。
+// F3：全部按北京日期字符串比较，避免把日期串当 UTC 零点与时间戳比较。
+import { toDay } from '../services/events.js'
 
 export const METRICS = ['exposure', 'exposurePeople', 'viewCount', 'viewPeople', 'inquiry']
 const DAY_MS = 86_400_000
@@ -7,14 +9,25 @@ const WINDOW_LIMIT_DAYS = 7
 const MIN_CONTROLS = 5
 const MAX_WAIT_DAYS = 14
 
-function toDate(value) {
-  if (!value) return null
-  const date = value instanceof Date ? value : new Date(value)
-  return Number.isNaN(date.getTime()) ? null : date
+function dayNumber(day) {
+  if (!day) return null
+  const time = Date.parse(`${day}T00:00:00Z`)
+  return Number.isFinite(time) ? time / DAY_MS : null
 }
 
 function dayDiff(a, b) {
-  return Math.abs(a.getTime() - b.getTime()) / DAY_MS
+  const da = dayNumber(a)
+  const db = dayNumber(b)
+  return da === null || db === null ? null : Math.abs(da - db)
+}
+
+function withinDays(a, b, limit) {
+  const diff = dayDiff(a, b)
+  return diff !== null && diff <= limit
+}
+
+function overlapsDay(start, end, from, to) {
+  return Boolean(start && end && from && to && start <= to && end >= from)
 }
 
 function rowOf(snapshot, itemId) {
@@ -26,10 +39,6 @@ function metricOf(row, key) {
   return Number.isFinite(value) ? value : 0
 }
 
-function overlaps(start, end, from, to) {
-  return Boolean(start && end && from && to && start <= to && end >= from)
-}
-
 export function compare({
   action,
   snapshots = [],
@@ -38,7 +47,7 @@ export function compare({
   items = [],
   today = new Date(),
 }) {
-  const actionDay = toDate(action?.occurredAt)
+  const actionDay = toDay(action?.occurredAt)
   const itemId = String(action?.itemId || '')
   if (!actionDay || !itemId) {
     return { status: 'missing', lowControl: false, reason: 'INVALID_ACTION', metrics: {} }
@@ -48,81 +57,81 @@ export function compare({
     .filter((snapshot) => !snapshot.deletedAt)
     .map((snapshot) => ({
       ...snapshot,
-      start: toDate(snapshot.windowStart),
-      end: toDate(snapshot.windowEnd),
+      startDay: toDay(snapshot.windowStart),
+      endDay: toDay(snapshot.windowEnd),
     }))
-    .filter((snapshot) => snapshot.start && snapshot.end)
-    .sort((a, b) => a.end - b.end)
+    .filter((snapshot) => snapshot.startDay && snapshot.endDay)
+    .sort((a, b) => a.endDay.localeCompare(b.endDay))
 
   const baseline = [...valid]
     .reverse()
-    .find((snapshot) => snapshot.end < actionDay && dayDiff(actionDay, snapshot.end) <= WINDOW_LIMIT_DAYS)
+    .find(
+      (snapshot) =>
+        snapshot.endDay < actionDay && withinDays(actionDay, snapshot.endDay, WINDOW_LIMIT_DAYS),
+    )
   if (!baseline) {
     return { status: 'missing', lowControl: false, reason: 'NO_BASELINE', metrics: {} }
   }
 
   const effect = valid.find(
-    (snapshot) => snapshot.start > actionDay && dayDiff(snapshot.start, actionDay) <= WINDOW_LIMIT_DAYS,
+    (snapshot) =>
+      snapshot.startDay > actionDay && withinDays(snapshot.startDay, actionDay, WINDOW_LIMIT_DAYS),
   )
   if (!effect) {
-    const possible = dayDiff(toDate(today) || actionDay, actionDay) <= MAX_WAIT_DAYS
+    const todayDay = toDay(today) || actionDay
+    const possible = withinDays(todayDay, actionDay, MAX_WAIT_DAYS)
     return {
       status: possible ? 'waiting' : 'missing',
       lowControl: false,
       reason: possible ? 'WAITING_EFFECT' : 'NO_EFFECT',
-      baseline: { start: baseline.start.toISOString(), end: baseline.end.toISOString() },
+      baseline: { start: baseline.startDay, end: baseline.endDay },
       metrics: {},
     }
   }
 
-  const rangeStart = baseline.start
-  const rangeEnd = effect.end
+  const rangeStartDay = baseline.startDay
+  const rangeEndDay = effect.endDay
 
   const mixedByAction = allActions.some((other) => {
     if (!other || other === action) return false
     if (other.revoked) return false
     if (String(other.itemId) !== itemId) return false
-    const at = toDate(other.occurredAt)
-    return Boolean(at && at >= rangeStart && at <= rangeEnd)
+    const day = toDay(other.occurredAt)
+    return Boolean(day && day >= rangeStartDay && day <= rangeEndDay)
   })
   const mixedByPromo = promotions.some((promo) => {
     if (!(promo.item_ids || []).map(String).includes(itemId)) return false
-    const start = toDate(promo.start_at)
-    const end = promo.end_at ? toDate(promo.end_at) : toDate(today)
-    return overlaps(start, end, rangeStart, rangeEnd)
+    const start = toDay(promo.startDay || promo.start_at)
+    const end = toDay(promo.end_at) || toDay(today)
+    return overlapsDay(start, end, rangeStartDay, rangeEndDay)
   })
 
   const baseIds = new Set((baseline.rows || []).map((row) => String(row.itemId)))
   const effectIds = new Set((effect.rows || []).map((row) => String(row.itemId)))
-  const itemById = new Map((allActions || []).map((entry) => [String(entry.itemId), entry]))
 
   const controlIds = [...baseIds]
     .filter((id) => effectIds.has(id) && id !== itemId)
     .filter((id) => {
-      const actions = allActions.filter(
-        (entry) => String(entry.itemId) === id && !entry.revoked,
-      )
+      const actions = allActions.filter((entry) => String(entry.itemId) === id && !entry.revoked)
       if (!actions.length) return true
       return !actions.some((entry) => {
-        const at = toDate(entry.occurredAt)
-        return Boolean(at && at >= rangeStart && at <= rangeEnd)
+        const day = toDay(entry.occurredAt)
+        return Boolean(day && day >= rangeStartDay && day <= rangeEndDay)
       })
     })
     .filter((id) => {
       return !promotions.some((promo) => {
         if (!(promo.item_ids || []).map(String).includes(id)) return false
-        const start = toDate(promo.start_at)
-        const end = promo.end_at ? toDate(promo.end_at) : toDate(today)
-        return overlaps(start, end, rangeStart, rangeEnd)
+        const start = toDay(promo.startDay || promo.start_at)
+        const end = toDay(promo.end_at) || toDay(today)
+        return overlapsDay(start, end, rangeStartDay, rangeEndDay)
       })
     })
     .filter((id) => {
-      const meta = itemById.get(id)
-      void meta
       const item = (items || []).find((entry) => String(entry.itemId) === id)
       if (!item?.createTime) return true
-      const created = toDate(item.createTime)
-      return !created || created < baseline.start
+      const created = toDay(item.createTime)
+      return !created || created < baseline.startDay
     })
 
   const baseRow = rowOf(baseline, itemId)
@@ -156,8 +165,8 @@ export function compare({
     status: mixedByAction || mixedByPromo ? 'mixed' : 'comparable',
     lowControl,
     reason: mixedByAction || mixedByPromo ? 'MIXED' : lowControl ? 'LOW_CONTROL' : null,
-    baseline: { start: baseline.start.toISOString(), end: baseline.end.toISOString() },
-    effect: { start: effect.start.toISOString(), end: effect.end.toISOString() },
+    baseline: { start: baseline.startDay, end: baseline.endDay },
+    effect: { start: effect.startDay, end: effect.endDay },
     controlIds,
     metrics,
   }

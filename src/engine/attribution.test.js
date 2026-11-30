@@ -164,4 +164,29 @@ describe('compare', () => {
 
     expect(result.metrics.exposure.delta).toBeLessThan(0)
   })
+
+  it('does not use a baseline snapshot ending on the action day', () => {
+    const result = compare({
+      action: { itemId: 'a', occurredAt: '2026-11-29T10:00:00+08:00', type: 'edit' },
+      snapshots: [
+        snapshot('2026-11-23', '2026-11-29', [row('a', 100)]),
+        snapshot('2026-11-30', '2026-12-06', [row('a', 180)]),
+      ],
+      today: new Date('2026-12-07T10:00:00+08:00'),
+    })
+    expect(result.status).toBe('missing')
+    expect(result.reason).toBe('NO_BASELINE')
+  })
+
+  it('does not use an effect snapshot starting on the action day', () => {
+    const result = compare({
+      action: { itemId: 'a', occurredAt: '2026-11-30T07:00:00+08:00', type: 'edit' },
+      snapshots: [
+        snapshot('2026-11-23', '2026-11-29', [row('a', 100)]),
+        snapshot('2026-11-30', '2026-12-06', [row('a', 180)]),
+      ],
+      today: new Date('2026-12-07T10:00:00+08:00'),
+    })
+    expect(result.status).not.toBe('comparable')
+  })
 })
