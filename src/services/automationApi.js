@@ -183,6 +183,17 @@ export async function fetchSnapshotSeries(config, session, onSession, limit = 20
   return normalizeSnapshotSeries(rows)
 }
 
+export async function fetchDailyMetrics(config, session, onSession, limit = 400) {
+  const rows = await rest(
+    config,
+    session,
+    `goofish_daily_metrics?order=day.desc&limit=${limit}&select=day,payload,updated_at`,
+    {},
+    onSession,
+  )
+  return Array.isArray(rows) ? rows : []
+}
+
 export async function fetchPromoStats(config, session, onSession, limit = 1000) {
   const rows = await rest(
     config,

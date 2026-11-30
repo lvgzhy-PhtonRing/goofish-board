@@ -1,0 +1,157 @@
+// 经营趋势纯函数（无网络）：全店逐日序列、按日事件、选中日上下文。
+import { eventDay, toDay } from '../services/events.js'
+
+export const METRIC_KEYS = ['showPv', 'showUv', 'ipv', 'ipvUv', 'vstPv', 'vstUv', 'chatUv']
+
+export const ACTION_TYPES = [
+  'discovered',
+  'repost',
+  'price_change',
+  'edit',
+  'title_change',
+  'image_change',
+  'offline',
+]
+export const RESULT_TYPES = ['sold', 'pay_increment', 'refund_increment']
+
+function parseNumber(value) {
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
+function addDays(day, delta) {
+  const date = new Date(`${day}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + delta)
+  return date.toISOString().slice(0, 10)
+}
+
+/** rows: [{ day, payload }] → 每个自然日一项，缺失为 null。 */
+export function buildDailySeries(rows, from, to) {
+  const byDay = new Map()
+  for (const row of rows || []) {
+    const day = toDay(row?.day)
+    if (!day) continue
+    byDay.set(day, row.payload || {})
+  }
+  const days = [...byDay.keys()].sort()
+  if (!days.length) return []
+  const start = from || days[0]
+  const end = to || days[days.length - 1]
+  if (start > end) return []
+
+  const series = []
+  for (let day = start; day <= end; day = addDays(day, 1)) {
+    const payload = byDay.get(day) || null
+    const point = { day }
+    for (const key of METRIC_KEYS) {
+      point[key] = payload ? parseNumber(payload[key]) : null
+    }
+    series.push(point)
+  }
+  return series
+}
+
+/** 按事件日分组动作 / 促销 / 结果，并返回促销色带。 */
+export function buildDayEvents(mergedEvents, promotions = [], promoStats = [], today = new Date()) {
+  const byDay = {}
+  const ensure = (day) => {
+    if (!byDay[day]) byDay[day] = { actions: [], promos: [], results: [] }
+    return byDay[day]
+  }
+  for (const event of mergedEvents || []) {
+    if (!event || event.status === 'revoked') continue
+    const day = eventDay(event)
+    if (!day) continue
+    const bucket = ensure(day)
+    if (ACTION_TYPES.includes(event.type)) bucket.actions.push(event)
+    else if (RESULT_TYPES.includes(event.type)) bucket.results.push(event)
+  }
+
+  const todayDay = toDay(today)
+  const bands = []
+  for (const promo of promotions || []) {
+    if (!promo || promo.status === 'revoked' || promo.type === 'super_polish') continue
+    const start = toDay(promo.start_at)
+    const end = toDay(promo.end_at) || todayDay
+    if (!start) continue
+    bands.push({
+      kind: 'promo',
+      type: 'wuyoumai',
+      label: '无忧卖',
+      startDay: start,
+      endDay: end,
+      itemIds: (promo.item_ids || []).map(String),
+    })
+  }
+  for (const stat of promoStats || []) {
+    if (!stat || Number(stat.spend) <= 0) continue
+    const start = toDay(stat.date_start)
+    const end = toDay(stat.date_end)
+    if (!start || !end) continue
+    bands.push({
+      kind: 'promo',
+      type: 'super_polish',
+      label: '超级擦亮',
+      startDay: start,
+      endDay: end,
+      itemIds: [String(stat.item_id)],
+      spend: Number(stat.spend),
+      exposure: parseNumber(stat.exposure),
+      clicks: parseNumber(stat.clicks),
+    })
+  }
+  return { byDay, bands }
+}
+
+function average(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+/** 选中日：当天 / 前 7 天均值 / 后 7 天均值 / 变化。 */
+export function dayContext(series, day, today = new Date()) {
+  const map = new Map((series || []).map((point) => [point.day, point]))
+  const current = map.get(day) || null
+  const lastDataDay = [...(series || [])]
+    .filter((point) => METRIC_KEYS.some((key) => point[key] !== null && point[key] !== undefined))
+    .map((point) => point.day)
+    .sort()
+    .at(-1)
+
+  const metrics = {}
+  for (const key of METRIC_KEYS) {
+    const beforeValues = []
+    for (let i = 1; i <= 7; i += 1) {
+      const point = map.get(addDays(day, -i))
+      const value = point ? point[key] : null
+      if (value !== null && value !== undefined) beforeValues.push(value)
+    }
+    const afterValues = []
+    for (let i = 1; i <= 7; i += 1) {
+      const point = map.get(addDays(day, i))
+      const value = point ? point[key] : null
+      if (value !== null && value !== undefined) afterValues.push(value)
+    }
+
+    const before = beforeValues.length >= 4 ? average(beforeValues) : null
+    let afterState = 'ready'
+    let after = null
+    if (afterValues.length >= 4) {
+      after = average(afterValues)
+    } else {
+      const windowEnd = addDays(day, 7)
+      afterState = lastDataDay && windowEnd > lastDataDay ? 'waiting' : 'insufficient'
+    }
+    const change = before !== null && after !== null && before !== 0 ? (after - before) / before : null
+    metrics[key] = {
+      current: current ? current[key] : null,
+      before,
+      after,
+      change,
+      beforeCount: beforeValues.length,
+      afterCount: afterValues.length,
+      afterState,
+    }
+  }
+  return { day, metrics }
+}
