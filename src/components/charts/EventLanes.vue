@@ -30,6 +30,13 @@ const TYPE_LABELS = {
 function typeLabel(type) {
   return TYPE_LABELS[type] || type || ''
 }
+// 徽章右侧标签定位：会超出右边界时翻转到徽章左侧（右对齐），避免被裁切
+const LABEL_W = 20 // 2 字标签估算宽度（实测约 18）
+function labelPos(cx) {
+  return cx + 13 + LABEL_W > W - PAD.right
+    ? { x: cx - 13, anchor: 'end' }
+    : { x: cx + 13, anchor: 'start' }
+}
 const hover = ref(null)
 
 const xScale = computed(() => makeXScale(props.series.length, plotW, PAD.left))
@@ -202,8 +209,9 @@ function selectPoint(point) {
           {{ mark.count }}
         </text>
         <text
-          :x="x(mark.index) + 13"
+          :x="labelPos(x(mark.index)).x"
           :y="slotY(mark.index, mark.type) + 3"
+          :text-anchor="labelPos(x(mark.index)).anchor"
           class="fill-gray-500 text-[8px]"
         >
           {{ typeLabel(mark.type) }}
@@ -222,8 +230,9 @@ function selectPoint(point) {
           {{ mark.count }}
         </text>
         <text
-          :x="x(mark.index) + 13"
+          :x="labelPos(x(mark.index)).x"
           :y="slotY(mark.index, 'promo') + 3"
+          :text-anchor="labelPos(x(mark.index)).anchor"
           class="fill-gray-500 text-[8px]"
         >
           超擦
