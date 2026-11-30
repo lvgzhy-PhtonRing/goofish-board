@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { makeXScale } from './axis.js'
 
 const props = defineProps({
   series: { type: Array, default: () => [] },
@@ -40,10 +41,9 @@ const chatMax = computed(() => {
   return max
 })
 
+const xScale = computed(() => makeXScale(props.series.length, plotW, PAD.left))
 function x(index) {
-  const n = props.series.length
-  if (n <= 1) return PAD.left + plotW / 2
-  return PAD.left + (index / (n - 1)) * plotW
+  return xScale.value(index)
 }
 function y(value) {
   return PAD.top + plotH - (value / maxValue.value) * plotH

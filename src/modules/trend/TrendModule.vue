@@ -9,6 +9,7 @@ import {
 import { buildDailySeries, buildDayEvents, METRIC_KEYS } from '../../engine/trend.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import TrendChart from '../../components/charts/TrendChart.vue'
+import EventLanes from '../../components/charts/EventLanes.vue'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -27,6 +28,7 @@ const promoStats = ref([])
 const indicator = ref('exposure')
 const rangeKey = ref('30')
 const selectedDay = ref('')
+const showResults = ref(false)
 
 const groups = [
   { key: 'exposure', label: '曝光', pv: 'showPv', uv: 'showUv' },
@@ -173,6 +175,15 @@ onMounted(load)
           chat-key="chatUv"
           :selected="selected"
           @select="selectedDay = $event"
+        />
+        <EventLanes
+          :series="visibleSeries"
+          :day-events="dayEvents.byDay"
+          :bands="dayEvents.bands"
+          :selected="selected"
+          :show-results="showResults"
+          @select="selectedDay = $event"
+          @toggle-results="showResults = !showResults"
         />
       </div>
     </section>
