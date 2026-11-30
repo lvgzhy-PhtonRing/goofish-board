@@ -22,7 +22,7 @@ import { fetchPending } from './services/automationApi.js'
 
 const SESSION_KEY = 'goofish_session'
 
-const currentTab = ref('shop')
+const currentTab = ref('archive')
 const actionOpen = ref(false)
 const actionPreset = ref({})
 provide('selectTab', (tab) => {

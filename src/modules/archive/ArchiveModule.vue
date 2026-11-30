@@ -26,6 +26,7 @@ const itemMeta = ref({})
 const loading = ref(true)
 const error = ref('')
 const keyword = ref('')
+const typeFilter = ref('all')
 
 const TYPE_ORDER = [
   'discovered',
@@ -79,6 +80,7 @@ const enriched = computed(() => {
   const text = keyword.value.trim().toLowerCase()
   return events.value
     .filter((event) => {
+      if (typeFilter.value !== 'all' && event.type !== typeFilter.value) return false
       if (!text) return true
       const meta = itemMeta.value[event.item_id] || {}
       const title = String(event.data?.title || meta.title || '').toLowerCase()
@@ -124,7 +126,7 @@ const months = computed(() => {
   }
   return [...monthMap.entries()].map(([month, dayList]) => ({
     month,
-    label: `${Number(month.slice(5, 7))} 月`,
+    label: `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`,
     days: dayList,
   }))
 })
@@ -229,6 +231,10 @@ onMounted(load)
       </div>
       <div class="flex items-center gap-2">
         <input v-model="keyword" class="apple-input w-56" type="search" placeholder="搜索标题或商品 ID" />
+        <select v-model="typeFilter" class="apple-select w-36">
+          <option value="all">全部类型</option>
+          <option v-for="(label, value) in typeLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
         </button>
