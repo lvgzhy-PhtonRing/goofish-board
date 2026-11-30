@@ -195,10 +195,11 @@ export async function fetchPromoStats(config, session, onSession, limit = 1000) 
 }
 
 export async function fetchPromotions(config, session, onSession, type) {
+  const filter = type ? `type=eq.${encodeURIComponent(type)}&` : ''
   const rows = await rest(
     config,
     session,
-    `goofish_promotions?type=eq.${encodeURIComponent(type)}&order=start_at.desc&select=*`,
+    `goofish_promotions?${filter}status=eq.active&order=start_at.desc&select=*`,
     {},
     onSession,
   )

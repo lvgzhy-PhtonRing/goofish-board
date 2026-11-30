@@ -294,4 +294,24 @@ describe('compare', () => {
 
     expect(result.status).toBe('comparable')
   })
+
+  it('marks mixed when a polish report covers the item', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      promotions: [{ item_ids: ['a'], startDay: '2026-11-20', endDay: '2026-11-24' }],
+      today: NOW,
+    })
+    expect(result.status).toBe('mixed')
+  })
+
+  it('excludes polish report items from controls', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      promotions: [{ item_ids: ['c1'], startDay: '2026-11-20', endDay: '2026-11-24' }],
+      today: NOW,
+    })
+    expect(result.controlIds).not.toContain('c1')
+  })
 })

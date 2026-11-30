@@ -154,7 +154,7 @@ export function compare({
   const mixedByPromo = promotions.some((promo) => {
     const ids = (promo.item_ids || []).map(String)
     const start = toDay(promo.startDay || promo.start_at)
-    const end = toDay(promo.end_at) || todayDay
+    const end = toDay(promo.endDay || promo.end_at) || todayDay
     if (isRepost) {
       if (ids.includes(oldItemId) && overlapsDay(start, end, rangeStartDay, cutoffDay)) return true
       if (ids.includes(itemId) && overlapsDay(start, end, actionDay, rangeEndDay)) return true
@@ -184,7 +184,7 @@ export function compare({
       return !promotions.some((promo) => {
         if (!(promo.item_ids || []).map(String).includes(id)) return false
         const start = toDay(promo.startDay || promo.start_at)
-        const end = toDay(promo.end_at) || todayDay
+        const end = toDay(promo.endDay || promo.end_at) || todayDay
         return overlapsDay(start, end, rangeStartDay, rangeEndDay)
       })
     })
