@@ -1,6 +1,8 @@
 // 归因计算（纯函数）：基线/效果窗口、对照校正、状态判定。
 // 快照输入统一为 { windowStart, windowEnd, rows[], deletedAt? }。
-// F3：全部按北京日期字符串比较，避免把日期串当 UTC 零点与时间戳比较。
+// F3：全部按北京日期字符串比较。
+// F4：缺失值按 null，按指标统计对照件数。
+// F5：重发用旧品基线 + 新品效果。
 import { toDay } from '../services/events.js'
 
 export const METRICS = ['exposure', 'exposurePeople', 'viewCount', 'viewPeople', 'inquiry']
@@ -41,6 +43,23 @@ function metricOf(row, key) {
   return Number.isFinite(number) ? number : null
 }
 
+// 重发截止日 = min(旧品最近一次下架日, 重发日)；无下架记录用重发日。
+function repostCutoff(actionDay, oldItemId, allActions) {
+  const offlineDays = (allActions || [])
+    .filter(
+      (entry) =>
+        entry &&
+        !entry.revoked &&
+        String(entry.itemId) === oldItemId &&
+        entry.type === 'offline',
+    )
+    .map((entry) => toDay(entry.occurredAt))
+    .filter(Boolean)
+    .sort()
+  const last = offlineDays.at(-1)
+  return last && last < actionDay ? last : actionDay
+}
+
 export function compare({
   action,
   snapshots = [],
@@ -51,6 +70,8 @@ export function compare({
 }) {
   const actionDay = toDay(action?.occurredAt)
   const itemId = String(action?.itemId || '')
+  const oldItemId = String(action?.oldItemId || '')
+  const isRepost = Boolean(oldItemId) && oldItemId !== itemId
   if (!actionDay || !itemId) {
     return { status: 'missing', lowControl: false, reason: 'INVALID_ACTION', metrics: {} }
   }
@@ -65,12 +86,18 @@ export function compare({
     .filter((snapshot) => snapshot.startDay && snapshot.endDay)
     .sort((a, b) => a.endDay.localeCompare(b.endDay))
 
-  const baseline = [...valid]
-    .reverse()
-    .find(
-      (snapshot) =>
-        snapshot.endDay < actionDay && withinDays(actionDay, snapshot.endDay, WINDOW_LIMIT_DAYS),
-    )
+  const cutoffDay = isRepost ? repostCutoff(actionDay, oldItemId, allActions) : actionDay
+
+  const baseline = [...valid].reverse().find((snapshot) => {
+    if (isRepost) {
+      return (
+        snapshot.endDay < cutoffDay &&
+        withinDays(cutoffDay, snapshot.endDay, WINDOW_LIMIT_DAYS) &&
+        Boolean(rowOf(snapshot, oldItemId))
+      )
+    }
+    return snapshot.endDay < actionDay && withinDays(actionDay, snapshot.endDay, WINDOW_LIMIT_DAYS)
+  })
   if (!baseline) {
     return { status: 'missing', lowControl: false, reason: 'NO_BASELINE', metrics: {} }
   }
@@ -93,26 +120,58 @@ export function compare({
 
   const rangeStartDay = baseline.startDay
   const rangeEndDay = effect.endDay
+  const baselineItemId = isRepost ? oldItemId : itemId
+  const baseRow = rowOf(baseline, baselineItemId)
+  const effectRow = rowOf(effect, itemId)
+  if (!baseRow || !effectRow) {
+    return { status: 'missing', lowControl: false, reason: 'ITEM_NOT_IN_SNAPSHOT', metrics: {} }
+  }
 
   const mixedByAction = allActions.some((other) => {
     if (!other || other === action) return false
     if (other.revoked) return false
-    if (String(other.itemId) !== itemId) return false
     const day = toDay(other.occurredAt)
-    return Boolean(day && day >= rangeStartDay && day <= rangeEndDay)
+    if (!day) return false
+    // 同一商品、同一天的多个动作视为一组，彼此不算混合
+    if (day === actionDay) return false
+    const otherItem = String(other.itemId || '')
+    if (isRepost) {
+      if (otherItem === oldItemId) {
+        // 旧品本次下架事件不算混合
+        if (other.type === 'offline' && day >= cutoffDay) return false
+        return day >= rangeStartDay && day <= cutoffDay
+      }
+      if (otherItem === itemId) {
+        return day >= actionDay && day <= rangeEndDay
+      }
+      return false
+    }
+    if (otherItem !== itemId) return false
+    return day >= rangeStartDay && day <= rangeEndDay
   })
+
+  const todayDay = toDay(today) || actionDay
   const mixedByPromo = promotions.some((promo) => {
-    if (!(promo.item_ids || []).map(String).includes(itemId)) return false
+    const ids = (promo.item_ids || []).map(String)
     const start = toDay(promo.startDay || promo.start_at)
-    const end = toDay(promo.end_at) || toDay(today)
+    const end = toDay(promo.end_at) || todayDay
+    if (isRepost) {
+      if (ids.includes(oldItemId) && overlapsDay(start, end, rangeStartDay, cutoffDay)) return true
+      if (ids.includes(itemId) && overlapsDay(start, end, actionDay, rangeEndDay)) return true
+      return false
+    }
+    if (!ids.includes(itemId)) return false
     return overlapsDay(start, end, rangeStartDay, rangeEndDay)
   })
+
+  const excludeIds = new Set([itemId])
+  if (isRepost) excludeIds.add(oldItemId)
 
   const baseIds = new Set((baseline.rows || []).map((row) => String(row.itemId)))
   const effectIds = new Set((effect.rows || []).map((row) => String(row.itemId)))
 
   const controlIds = [...baseIds]
-    .filter((id) => effectIds.has(id) && id !== itemId)
+    .filter((id) => effectIds.has(id) && !excludeIds.has(id))
     .filter((id) => {
       const actions = allActions.filter((entry) => String(entry.itemId) === id && !entry.revoked)
       if (!actions.length) return true
@@ -125,7 +184,7 @@ export function compare({
       return !promotions.some((promo) => {
         if (!(promo.item_ids || []).map(String).includes(id)) return false
         const start = toDay(promo.startDay || promo.start_at)
-        const end = toDay(promo.end_at) || toDay(today)
+        const end = toDay(promo.end_at) || todayDay
         return overlapsDay(start, end, rangeStartDay, rangeEndDay)
       })
     })
@@ -135,12 +194,6 @@ export function compare({
       const created = toDay(item.createTime)
       return !created || created < baseline.startDay
     })
-
-  const baseRow = rowOf(baseline, itemId)
-  const effectRow = rowOf(effect, itemId)
-  if (!baseRow || !effectRow) {
-    return { status: 'missing', lowControl: false, reason: 'ITEM_NOT_IN_SNAPSHOT', metrics: {} }
-  }
 
   const lowControl = controlIds.length < MIN_CONTROLS
   const metrics = {}

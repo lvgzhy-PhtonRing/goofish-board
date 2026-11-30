@@ -241,4 +241,57 @@ describe('compare', () => {
     expect(result.metrics.exposure.controlCount).toBe(5)
     expect(result.metrics.exposure.lowControl).toBe(false)
   })
+
+  it('uses old-item baseline and new-item effect for repost', () => {
+    const oldBase = snapshot('2026-11-12', '2026-11-18', [
+      row('old', 100),
+      row('c1', 200),
+      row('c2', 200),
+      row('c3', 200),
+      row('c4', 200),
+      row('c5', 200),
+    ])
+    const newEffect = snapshot('2026-11-21', '2026-11-27', [
+      row('new', 180),
+      row('c1', 240),
+      row('c2', 240),
+      row('c3', 240),
+      row('c4', 240),
+      row('c5', 240),
+    ])
+    const repostAction = {
+      itemId: 'new',
+      oldItemId: 'old',
+      occurredAt: '2026-11-20T10:00:00+08:00',
+      type: 'repost',
+    }
+    const result = compare({
+      action: repostAction,
+      snapshots: [oldBase, newEffect],
+      allActions: [
+        repostAction,
+        { itemId: 'old', type: 'offline', occurredAt: '2026-11-19T10:00:00+08:00' },
+      ],
+      today: NOW,
+    })
+
+    expect(result.status).toBe('comparable')
+    expect(result.metrics.exposure.base).toBe(100)
+    expect(result.metrics.exposure.effect).toBe(180)
+    expect(result.baseline).toEqual({ start: '2026-11-12', end: '2026-11-18' })
+  })
+
+  it('does not treat same-day same-item actions as mixed', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      allActions: [
+        ACTION,
+        { itemId: 'a', occurredAt: '2026-11-20T10:00:00+08:00', type: 'price_change' },
+      ],
+      today: NOW,
+    })
+
+    expect(result.status).toBe('comparable')
+  })
 })
