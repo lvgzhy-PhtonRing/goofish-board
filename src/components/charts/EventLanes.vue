@@ -65,6 +65,17 @@ function marksFor(key) {
 
 const actionMarks = computed(() => marksFor('actions'))
 const resultMarks = computed(() => marksFor('results'))
+const promoStartMarks = computed(() => {
+  const map = new Map()
+  for (const band of props.bands || []) {
+    if (!band.startDay) continue
+    const index = props.series.findIndex((point) => point.day === band.startDay)
+    if (index < 0) continue
+    if (!map.has(index)) map.set(index, { index, day: band.startDay, count: 0 })
+    map.get(index).count += (band.itemIds || []).length
+  }
+  return [...map.values()]
+})
 const selectedIndex = computed(() =>
   props.series.findIndex((point) => point.day === props.selected),
 )
@@ -128,6 +139,26 @@ function selectPoint(point) {
         <text
           :x="x(mark.index)"
           :y="LANES.action + 4"
+          text-anchor="middle"
+          class="fill-white text-[9px] font-bold"
+        >
+          {{ mark.count }}
+        </text>
+      </g>
+
+      <!-- 促销开始：蓝色方块标志（商品数） -->
+      <g v-for="mark in promoStartMarks" :key="`promo${mark.index}`">
+        <rect
+          :x="x(mark.index) - 10"
+          :y="LANES.action - 26"
+          width="20"
+          height="14"
+          rx="3"
+          fill="#0066cc"
+        />
+        <text
+          :x="x(mark.index)"
+          :y="LANES.action - 15"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
         >

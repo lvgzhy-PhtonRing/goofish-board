@@ -200,15 +200,39 @@ const selectedCards = computed(() => {
   })
 })
 
+const selectedPromoBands = computed(() =>
+  (dayEvents.value.bands || []).filter((band) => band.startDay === selected.value),
+)
+const selectedPromoItems = computed(() => {
+  const ids = new Set()
+  for (const band of selectedPromoBands.value) {
+    for (const id of band.itemIds || []) ids.add(String(id))
+  }
+  return [...ids]
+})
 const selectedSummary = computed(() => {
   const list = dayEvents.value.byDay[selected.value]?.actions || []
   const counts = {}
   for (const event of list) counts[event.type] = (counts[event.type] || 0) + 1
-  return Object.entries(counts)
-    .map(([type, count]) => `${TYPE_LABELS[type] || type} ${count} 件`)
-    .join(' · ')
+  const parts = Object.entries(counts).map(
+    ([type, count]) => `${TYPE_LABELS[type] || type} ${count} 件`,
+  )
+  for (const band of selectedPromoBands.value) {
+    parts.push(`${band.label} ${(band.itemIds || []).length} 件`)
+  }
+  return parts.join(' · ')
 })
-const selectedThumbs = computed(() => selectedCards.value.slice(0, 3))
+const selectedItemIds = computed(() => {
+  const ids = new Set(selectedCards.value.map((card) => card.itemId))
+  for (const id of selectedPromoItems.value) ids.add(id)
+  return [...ids].slice(0, 12)
+})
+const selectedPromoCards = computed(() =>
+  selectedPromoItems.value.map((itemId) => {
+    const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
+    return { itemId, title: meta?.title || '', picUrl: meta?.picUrl || '' }
+  }),
+)
 
 function statusText(result) {
   if (!result) return ''
@@ -394,25 +418,44 @@ onMounted(load)
         <p v-if="selectedSummary" class="mt-1 text-xs font-semibold text-primary">
           {{ selectedSummary }}
         </p>
-        <div v-if="selectedThumbs.length" class="mt-2 flex gap-2">
+        <div v-if="selectedItemIds.length" class="mt-2 flex flex-wrap gap-2">
           <button
-            v-for="thumb in selectedThumbs"
-            :key="thumb.itemId"
+            v-for="itemId in selectedItemIds"
+            :key="itemId"
             class="cursor-pointer"
-            @click="openProduct && openProduct(thumb.itemId)"
+            @click="openProduct && openProduct(itemId)"
           >
             <ProductThumb
-              :item-id="thumb.itemId"
-              :pic-url="thumb.event.picUrl || ''"
+              :item-id="itemId"
+              :pic-url="itemList.find((entry) => String(entry.itemId) === itemId)?.picUrl || ''"
               :base="config.supabaseUrl"
               :size="36"
             />
           </button>
         </div>
-        <p v-if="!selectedCards.length" class="mt-3 text-xs text-gray-400">
+        <p v-if="!selectedCards.length && !selectedPromoCards.length" class="mt-3 text-xs text-gray-400">
           当天无关联商品事件
         </p>
         <div v-else class="mt-2 space-y-2">
+          <div
+            v-for="card in selectedPromoCards"
+            :key="`promo-${card.itemId}`"
+            class="flex items-center gap-2 rounded-lg border border-sky-100 bg-sky-50/40 p-2"
+          >
+            <ProductThumb
+              :item-id="card.itemId"
+              :pic-url="card.picUrl"
+              :base="config.supabaseUrl"
+              :size="28"
+            />
+            <p class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-800">
+              {{ card.title || card.itemId }}
+            </p>
+            <span class="rounded bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700">擦亮</span>
+            <button class="btn btn-outline btn-xs" @click="openProduct && openProduct(card.itemId)">
+              详情
+            </button>
+          </div>
           <div
             v-for="card in selectedCards"
             :key="card.itemId"
