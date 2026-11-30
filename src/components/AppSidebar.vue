@@ -1,6 +1,7 @@
 <script setup>
 defineProps({
   currentTab: { type: String, required: true },
+  pendingCount: { type: Number, default: 0 },
   email: { type: String, default: '' },
 })
 
@@ -40,6 +41,12 @@ function tone(tab, currentTab) {
             >
               <i :class="item.icon + ' w-5 text-center'" />
               {{ item.name }}
+              <span
+                v-if="item.id === 'archive' && pendingCount > 0"
+                class="ml-auto rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
+              >
+                {{ pendingCount > 99 ? '99+' : pendingCount }}
+              </span>
             </button>
           </div>
         </div>

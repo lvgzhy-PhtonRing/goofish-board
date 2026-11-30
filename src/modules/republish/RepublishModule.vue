@@ -6,10 +6,10 @@ import { lineReasonText } from '../../engine/ctrThreshold.js'
 import { fetchShopStatus, insertEvent } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
-import PendingPanel from './PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const openAction = inject('openAction', null)
+const selectTab = inject('selectTab', null)
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -498,13 +498,10 @@ onUnmounted(() => {
       </div>
     </details>
 
-    <PendingPanel
-      :config="config"
-      :session="session"
-      :on-session="onSession"
-      :store="store"
-      :on-refresh="loadDashboard"
-    />
+    <section class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+      <span><i class="fa-solid fa-circle-exclamation mr-1" />待确认的新品/下架处理已移到「店铺动态」顶部。</span>
+      <button class="btn btn-outline btn-sm" @click="selectTab && selectTab('archive')">去处理</button>
+    </section>
 
     <section class="grid gap-3 md:grid-cols-3">
       <div class="flex items-center justify-between">

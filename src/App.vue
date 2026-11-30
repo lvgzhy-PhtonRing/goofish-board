@@ -18,12 +18,16 @@ import {
   signOut,
 } from './services/supabaseClient.js'
 import { trimThumbCache } from './services/thumbCache.js'
+import { fetchPending } from './services/automationApi.js'
 
 const SESSION_KEY = 'goofish_session'
 
 const currentTab = ref('shop')
 const actionOpen = ref(false)
 const actionPreset = ref({})
+provide('selectTab', (tab) => {
+  currentTab.value = tab
+})
 provide('openAction', (preset = {}) => {
   actionPreset.value = preset
   actionOpen.value = true
@@ -34,6 +38,20 @@ const session = ref(null)
 const booting = ref(true)
 
 const loggedIn = computed(() => Boolean(session.value?.accessToken))
+const pendingCount = ref(0)
+
+async function refreshPendingCount() {
+  if (!loggedIn.value || !config.value) {
+    pendingCount.value = 0
+    return
+  }
+  try {
+    const rows = await fetchPending(config.value, session.value, onSession)
+    pendingCount.value = Array.isArray(rows) ? rows.length : 0
+  } catch {
+    pendingCount.value = 0
+  }
+}
 
 function loadSession() {
   try {
@@ -73,11 +91,13 @@ async function boot() {
     }
   }
   booting.value = false
+  void refreshPendingCount()
 }
 
 async function handleLogin({ email, password }) {
   const next = await signIn(config.value, email, password)
   saveSession(next)
+  void refreshPendingCount()
 }
 
 async function handleLogout() {
@@ -93,7 +113,10 @@ function onSession(next) {
   saveSession(next)
 }
 
-onMounted(boot)
+onMounted(() => {
+  void boot()
+  setInterval(() => void refreshPendingCount(), 60_000)
+})
 </script>
 
 <template>
@@ -120,6 +143,7 @@ onMounted(boot)
     <template v-else>
       <AppSidebar
         :current-tab="currentTab"
+        :pending-count="pendingCount"
         :email="session?.user?.email || ''"
         @select="currentTab = $event"
         @logout="handleLogout"

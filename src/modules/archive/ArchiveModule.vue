@@ -3,6 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { fetchEvents } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { eventSourceMeta } from '../../services/dataSources.js'
+import { createCloudStore } from '../../services/cloudState.js'
+import { createRepublishStore } from '../../engine/republishStore.js'
+import PendingPanel from '../republish/PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const props = defineProps({
@@ -10,6 +13,13 @@ const props = defineProps({
   session: { type: Object, default: null },
   onSession: { type: Function, default: null },
 })
+
+const cloud = createCloudStore({
+  config: props.config,
+  getSession: () => props.session,
+  onSession: props.onSession || undefined,
+})
+const store = createRepublishStore(cloud)
 
 const events = ref([])
 const itemMeta = ref({})
@@ -202,6 +212,14 @@ onMounted(load)
 
 <template>
   <div class="mx-auto w-full max-w-[1100px] space-y-5">
+    <PendingPanel
+      :config="config"
+      :session="session"
+      :on-session="onSession"
+      :store="store"
+      :on-refresh="load"
+    />
+
     <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">店铺动态</h1>
