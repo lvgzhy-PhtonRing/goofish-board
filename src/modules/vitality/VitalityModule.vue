@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
+import { fetchEvents, fetchLatestSnapshot, fetchShopStatus } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
@@ -19,6 +19,7 @@ const error = ref('')
 const payload = ref(null)
 const shopStatus = ref(null)
 const events = ref([])
+const snapshotRange = ref(null)
 const sortKey = ref('exposure')
 const sortDir = ref('desc')
 const keyword = ref('')
@@ -47,6 +48,16 @@ const vitalityStatus = computed(() =>
   buildVitalityStatus(payload.value?.vitality || [], shopStatus.value, events.value),
 )
 const statusAvailable = computed(() => vitalityStatus.value.cdpAvailable)
+const statusStale = computed(() => {
+  const excelAt = payload.value?.fetched_at
+  const cdpAt = shopStatus.value?.captured_at
+  if (!excelAt || !cdpAt) return false
+  const excel = new Date(excelAt).getTime()
+  const cdp = new Date(cdpAt).getTime()
+  if (!Number.isFinite(excel) || !Number.isFinite(cdp)) return false
+  return excel - cdp > 24 * 3_600_000
+})
+
 const ctrLines = computed(() => {
   const onSaleIds = statusAvailable.value ? vitalityStatus.value.onSaleIds : null
   return computeCtrLines(payload.value?.vitality || [], onSaleIds)
@@ -109,6 +120,17 @@ const range = computed(() => `近${payload.value?.range || '7'}天`)
 const complete = computed(() => payload.value?.complete !== false)
 const count = computed(() => items.value.length)
 
+const visibleColumns = computed(() => {
+  const isBlank = (value) =>
+    value === null || value === undefined || String(value).trim() === '' || String(value).trim() === '-'
+  const allBlank = (key) => items.value.every((item) => isBlank(item?.[key]))
+  return columns.filter((column) => {
+    // W2-2：库存/销量全空时隐藏列
+    if (column.key === 'stock' || column.key === 'sales') return !allBlank(column.key)
+    return true
+  })
+})
+
 function inquiryTone(item) {
   if (item.metricsMissing) return 'text-gray-300'
   const value = parseNumber(item.inquiry)
@@ -158,10 +180,29 @@ function toggleSort(key) {
   }
 }
 
+const INT_METRIC_KEYS = new Set(['exposure', 'viewCount', 'inquiry', 'payCount'])
+
+function formatInt(value) {
+  const number = parseNumber(value)
+  return number === null ? '—' : String(Math.round(number))
+}
+
+function formatDateTime(value) {
+  if (!value) return '—'
+  const text = String(value).trim()
+  const date = new Date(text.includes('T') ? text : text.replace(' ', 'T'))
+  if (Number.isNaN(date.getTime())) return text
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 function cellValue(item, column) {
   if (column.metric && item.metricsMissing) return '—'
   const value = item[column.key]
-  return value === null || value === undefined || value === '' ? '—' : value
+  if (value === null || value === undefined || value === '') return '—'
+  if (column.key === 'createTime') return formatDateTime(value)
+  if (INT_METRIC_KEYS.has(column.key)) return formatInt(value)
+  return value
 }
 
 function alignClass(column) {
@@ -172,16 +213,18 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [{ payload: row }, status, eventRows] = await Promise.all([
+    const [{ payload: row }, status, eventRows, snapshot] = await Promise.all([
       loadRow(props.config, 'goofish_vitality', props.session, {
         onSession: props.onSession || undefined,
       }),
       fetchShopStatus(props.config, props.session, props.onSession || undefined).catch(() => null),
       fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
+      fetchLatestSnapshot(props.config, props.session, props.onSession || undefined).catch(() => null),
     ])
     payload.value = row
     shopStatus.value = status
     events.value = Array.isArray(eventRows) ? eventRows : []
+    snapshotRange.value = snapshot
   } catch (err) {
     error.value = err?.message || '读取商品活力失败'
   } finally {
@@ -232,6 +275,12 @@ onMounted(load)
         <span class="rounded-md px-2 py-0.5" :class="sourceMeta('excel').badge">
           来源：{{ sourceMeta('excel').label }} · 可信度：{{ sourceMeta('excel').confidence }}
         </span>
+        <span v-if="snapshotRange" class="rounded-md bg-gray-100 px-2 py-0.5 text-gray-600">
+          覆盖 {{ snapshotRange.window_start }} ~ {{ snapshotRange.window_end }}
+        </span>
+        <span v-if="statusStale" class="rounded-md bg-amber-50 px-2 py-0.5 text-amber-800">
+          状态可能过时
+        </span>
         <span v-if="statusAvailable" class="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700">
           CDP 在售 {{ vitalityStatus.cdpCount }} 件
         </span>
@@ -267,7 +316,7 @@ onMounted(load)
           <thead>
             <tr>
               <th
-                v-for="column in columns"
+                v-for="column in visibleColumns"
                 :key="column.key"
                 class="select-none whitespace-nowrap"
                 :class="[alignClass(column), column.key === 'itemId' ? 'w-[84px]' : '', column.key === 'status' ? 'cursor-default' : 'cursor-pointer']"
@@ -283,17 +332,17 @@ onMounted(load)
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td :colspan="columns.length" class="py-10 text-center text-sm text-gray-400">
+              <td :colspan="visibleColumns.length" class="py-10 text-center text-sm text-gray-400">
                 <i class="fa-solid fa-circle-notch mr-2 animate-spin" />正在读取…
               </td>
             </tr>
             <tr v-else-if="items.length === 0">
-              <td :colspan="columns.length" class="py-10 text-center text-sm text-gray-400">
+              <td :colspan="visibleColumns.length" class="py-10 text-center text-sm text-gray-400">
                 <i class="fa-solid fa-magnifying-glass mr-2" />没有匹配的商品
               </td>
             </tr>
             <tr v-for="item in items" v-else :key="item.itemId">
-              <td v-for="column in columns" :key="column.key" :class="alignClass(column)" :title="column.key === 'title' ? item.title : undefined">
+              <td v-for="column in visibleColumns" :key="column.key" :class="alignClass(column)" :title="column.key === 'title' ? item.title : undefined">
                 <template v-if="column.key === 'title'">
                   <div class="flex items-center gap-2">
                     <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="28" />
@@ -316,7 +365,7 @@ onMounted(load)
                   <span class="block w-[80px] truncate font-mono text-xs text-gray-500" :title="item.itemId">{{ item.itemId }}</span>
                 </template>
                 <template v-else-if="column.key === 'createTime'">
-                  <span class="whitespace-nowrap">{{ String(cellValue(item, column)).slice(0, 10) }}</span>
+                  <span class="whitespace-nowrap">{{ cellValue(item, column) }}</span>
                 </template>
                 <template v-else-if="column.key === 'ctr'">
                   <span :class="ctrTone(item)">
