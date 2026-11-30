@@ -35,8 +35,10 @@ function rowOf(snapshot, itemId) {
 }
 
 function metricOf(row, key) {
-  const value = Number(row?.[key])
-  return Number.isFinite(value) ? value : 0
+  const value = row?.[key]
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
 }
 
 export function compare({
@@ -147,18 +149,30 @@ export function compare({
     const effectValue = metricOf(effectRow, key)
     let sumBase = 0
     let sumEffect = 0
+    let controlCount = 0
     for (const id of controlIds) {
-      sumBase += metricOf(rowOf(baseline, id), key)
-      sumEffect += metricOf(rowOf(effect, id), key)
+      const controlBase = metricOf(rowOf(baseline, id), key)
+      const controlEffect = metricOf(rowOf(effect, id), key)
+      if (controlBase === null || controlEffect === null) continue
+      sumBase += controlBase
+      sumEffect += controlEffect
+      controlCount += 1
     }
+    const metricLowControl = controlCount < MIN_CONTROLS
     const ratioValue = sumBase > 0 ? sumEffect / sumBase : null
-    const expected = ratioValue === null ? null : base * ratioValue
-    const delta = expected === null ? null : effectValue - expected
-    const lift = expected && expected !== 0 ? delta / expected : null
-    metrics[key] =
-      lowControl || ratioValue === null
-        ? { base, effect: effectValue, expected: null, delta: null, lift: null }
-        : { base, effect: effectValue, expected, delta, lift }
+    const expected =
+      metricLowControl || base === null || ratioValue === null ? null : base * ratioValue
+    const delta = expected === null || effectValue === null ? null : effectValue - expected
+    const lift = expected && expected !== 0 && delta !== null ? delta / expected : null
+    metrics[key] = {
+      base,
+      effect: effectValue,
+      expected,
+      delta,
+      lift,
+      controlCount,
+      lowControl: metricLowControl,
+    }
   }
 
   return {

@@ -189,4 +189,56 @@ describe('compare', () => {
     })
     expect(result.status).not.toBe('comparable')
   })
+
+  it('keeps missing target values as null', () => {
+    const base = snapshot('2026-11-12', '2026-11-18', [
+      row('a', null),
+      row('c1', 200),
+      row('c2', 200),
+      row('c3', 200),
+      row('c4', 200),
+      row('c5', 200),
+    ])
+    const eff = snapshot('2026-11-21', '2026-11-27', [
+      row('a', 50),
+      row('c1', 240),
+      row('c2', 240),
+      row('c3', 240),
+      row('c4', 240),
+      row('c5', 240),
+    ])
+    const result = compare({ action: ACTION, snapshots: [base, eff], today: NOW })
+
+    expect(result.metrics.exposure.base).toBeNull()
+    expect(result.metrics.exposure.effect).toBe(50)
+    expect(result.metrics.exposure.expected).toBeNull()
+    expect(result.metrics.exposure.delta).toBeNull()
+    expect(result.metrics.exposure.lift).toBeNull()
+  })
+
+  it('counts controls per metric and flags low control', () => {
+    const base = snapshot('2026-11-12', '2026-11-18', [
+      row('a', 100),
+      row('c1', 200, { inquiry: 5 }),
+      row('c2', 200, { inquiry: 5 }),
+      row('c3', 200, { inquiry: 5 }),
+      row('c4', 200, { inquiry: 5 }),
+      row('c5', 200, { inquiry: 5 }),
+    ])
+    const eff = snapshot('2026-11-21', '2026-11-27', [
+      row('a', 180),
+      row('c1', 240, { inquiry: 8 }),
+      row('c2', 240, { inquiry: 8 }),
+      row('c3', 240, { inquiry: 8 }),
+      row('c4', 240, { inquiry: null }),
+      row('c5', 240, { inquiry: null }),
+    ])
+    const result = compare({ action: ACTION, snapshots: [base, eff], today: NOW })
+
+    expect(result.metrics.inquiry.controlCount).toBe(3)
+    expect(result.metrics.inquiry.lowControl).toBe(true)
+    expect(result.metrics.inquiry.expected).toBeNull()
+    expect(result.metrics.exposure.controlCount).toBe(5)
+    expect(result.metrics.exposure.lowControl).toBe(false)
+  })
 })
