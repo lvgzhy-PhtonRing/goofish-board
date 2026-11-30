@@ -18,8 +18,8 @@ describe('mergeEvents', () => {
 
   it('keeps events apart when more than 3 days', () => {
     const merged = mergeEvents([
-      { item_id: 'a', type: 'price_change', occurred_at: at(10), data: { to: '99' } },
-      { item_id: 'a', type: 'price_change', occurred_at: at(20), data: { to: '99' } },
+      { item_id: 'a', type: 'price_change', occurred_at: at(10), data: { to: '99', source: 'cdp' } },
+      { item_id: 'a', type: 'price_change', occurred_at: at(20), data: { to: '99', source: 'user' } },
     ])
 
     expect(merged).toHaveLength(2)
@@ -27,8 +27,8 @@ describe('mergeEvents', () => {
 
   it('does not merge price changes with different target', () => {
     const merged = mergeEvents([
-      { item_id: 'a', type: 'price_change', occurred_at: at(20), data: { to: '99' } },
-      { item_id: 'a', type: 'price_change', occurred_at: at(21), data: { to: '88' } },
+      { item_id: 'a', type: 'price_change', occurred_at: at(20), data: { to: '99', source: 'cdp' } },
+      { item_id: 'a', type: 'price_change', occurred_at: at(21), data: { to: '88', source: 'user' } },
     ])
 
     expect(merged).toHaveLength(2)
@@ -51,5 +51,35 @@ describe('mergeEvents', () => {
     ])
 
     expect(merged).toHaveLength(1)
+  })
+
+  it('does not merge two manual events', () => {
+    const merged = mergeEvents([
+      { item_id: 'a', type: 'edit', occurred_at: at(20), data: { source: 'user' }, id: 'u1' },
+      { item_id: 'a', type: 'edit', occurred_at: at(21), data: { source: 'user' }, id: 'u2' },
+    ])
+
+    expect(merged).toHaveLength(2)
+  })
+
+  it('auto + manual + manual yields two and keeps manual source', () => {
+    const merged = mergeEvents([
+      { item_id: 'a', type: 'edit', occurred_at: at(20), data: { source: 'cdp' }, id: 'auto1' },
+      { item_id: 'a', type: 'edit', occurred_at: at(21), data: { source: 'user' }, id: 'u1' },
+      { item_id: 'a', type: 'edit', occurred_at: at(22), data: { source: 'user' }, id: 'u2' },
+    ])
+
+    expect(merged).toHaveLength(2)
+    expect(merged.find((entry) => entry.id === 'u1')?.mergedCount).toBe(2)
+    expect(merged.find((entry) => entry.id === 'u2')?.mergedCount).toBe(1)
+  })
+
+  it('does not merge sold with different orderId', () => {
+    const merged = mergeEvents([
+      { item_id: 'a', type: 'sold', occurred_at: at(20), data: { source: 'cdp', orderId: 'o1' } },
+      { item_id: 'a', type: 'sold', occurred_at: at(20), data: { source: 'user', orderId: 'o2' } },
+    ])
+
+    expect(merged).toHaveLength(2)
   })
 })
