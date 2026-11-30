@@ -86,6 +86,8 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     if (onSaleIds.has(itemId)) continue
     if (!withinRecent(event)) continue
     const data = event?.data || {}
+    // sold 事件只计入已发货（正常售出），排除交易成功/待发货（预定商品，从未上架）
+    if (event?.type === 'sold' && data.status !== '已发货') continue
     missingExtra.push({
       itemId,
       title: data.title || '',
