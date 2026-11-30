@@ -82,7 +82,16 @@ async function confirmCdpItem(item, value) {
   const extra = item.extra || {}
   const occurredAt = new Date().toISOString()
   if (decision === 'repost') {
-    await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date())
+    try {
+      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date())
+    } catch (error) {
+      if (error?.code !== 'NEEDS_MERGE_CONFIRM') throw error
+      const ok = window.confirm('新商品已作为独立上新记录存在，确认并入旧商品血缘吗？')
+      if (!ok) return
+      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date(), {
+        confirmMerge: true,
+      })
+    }
     await recordEvent({
       item_id: item.item_id,
       type: 'repost',

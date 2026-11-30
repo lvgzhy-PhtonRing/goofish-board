@@ -630,7 +630,7 @@ describe('CDP new listing confirmation', () => {
 })
 
 describe('offline / repost', () => {
-  it('requires both checklist items and waits 24h before repost with lineage', async () => {
+  it('records a repost even before the 24h cooldown and flags it', async () => {
     const { store, backend } = setup(NOW, [makeItem('old-id', NOW)])
     await store.getDashboard(NOW)
 
@@ -648,22 +648,18 @@ describe('offline / repost', () => {
     expect(offline.status).toBe('OFFLINED')
     expect(offline.repostAvailableAt).toBe(formatIso(new Date(NOW.getTime() + 24 * 3_600_000)))
 
-    const tooEarly = new Date(NOW.getTime() + 24 * 3_600_000 - 1000)
-    await expect(store.confirmRepost('old-id', 'new-id-too-early', tooEarly)).rejects.toBeInstanceOf(
-      RepublishError,
+    // W0-3：下架 1 小时也能照实记录，日志标记 cooldownActive
+    const tooEarly = new Date(NOW.getTime() + 3_600_000)
+    const early = await store.confirmRepost('old-id', 'new-early', tooEarly)
+    expect(early.itemId).toBe('new-early')
+    const earlyLog = logs(backend).find(
+      (entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-early',
     )
-    const available = new Date(NOW.getTime() + 24 * 3_600_000)
-    await expect(store.confirmRepost('old-id', 'old-id', available)).rejects.toBeInstanceOf(RepublishError)
+    expect(earlyLog.data.cooldownActive).toBe(true)
 
-    const result = await store.confirmRepost('old-id', 'new-id', available)
-    expect(result.itemId).toBe('new-id')
-    expect(result.lineageId).toBe('old-id')
-    expect(result.republishRound).toBe(1)
-    expect(result.metricsMissing).toBe(true)
-    expect(pool(backend)['old-id']).toMatchObject({ status: 'REPOSTED', republishRound: 1 })
-    expect(pool(backend)['new-id']).toMatchObject({ status: 'PROTECTED', lineageId: 'old-id', republishRound: 1 })
-    expect(logs(backend).find((entry) => entry.action === 'REPOST' && entry.itemId === 'old-id').relatedItemId).toBe(
-      'new-id',
+    // 新旧 ID 相同仍拒绝
+    await expect(store.confirmRepost('old-id', 'old-id', tooEarly)).rejects.toBeInstanceOf(
+      RepublishError,
     )
   })
 
@@ -702,7 +698,90 @@ describe('offline / repost', () => {
     expect(todayReposts).toHaveLength(3)
   })
 
-  it('rejects a new id already present in the current cache', async () => {
+  it('asks for merge confirmation when the new id is an independent listing', async () => {
+    const initial = {
+      pool: {
+        'old-id': {
+          itemId: 'old-id',
+          lineageId: 'old-id',
+          title: 'old',
+          status: 'OFFLINED',
+          republishRound: 0,
+          offlinedAt: formatIso(new Date(NOW.getTime() - 24 * 3_600_000)),
+        },
+        'new-id': {
+          itemId: 'new-id',
+          lineageId: 'new-id',
+          title: 'new',
+          status: 'PROTECTED',
+          republishRound: 0,
+        },
+      },
+      logs: [
+        {
+          logId: 1,
+          itemId: 'new-id',
+          relatedItemId: null,
+          title: 'new',
+          repostRound: 0,
+          action: 'NEW_LISTING',
+          createdAt: formatIso(NOW),
+          remark: 'CDP 新增确认：真实上新',
+          data: {},
+        },
+      ],
+      nextLogId: 2,
+    }
+    const { store, backend } = setup(NOW, [], { initial })
+
+    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({
+      code: 'NEEDS_MERGE_CONFIRM',
+    })
+    expect(pool(backend)['old-id'].status).toBe('OFFLINED')
+
+    const result = await store.confirmRepost('old-id', 'new-id', NOW, { confirmMerge: true })
+    expect(result.lineageId).toBe('old-id')
+    const newLog = logs(backend).find(
+      (entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-id',
+    )
+    expect(newLog.data.changedToRepost).toBe(true)
+    expect(newLog.remark).toContain('已改为重发')
+  })
+
+  it('flags offlineUnknown when the old item has no offline record', async () => {
+    const { store, backend } = setup(NOW, [])
+
+    await store.confirmRepost('ghost-old', 'ghost-new', NOW)
+
+    const repostLog = logs(backend).find((entry) => entry.action === 'REPOST')
+    expect(repostLog.data.offlineUnknown).toBe(true)
+  })
+
+  it('allows reposting an archived over-limit item', async () => {
+    const initial = {
+      pool: {
+        'arch-old': {
+          itemId: 'arch-old',
+          lineageId: 'arch-old',
+          title: 'archived',
+          status: 'ARCHIVED',
+          republishRound: 2,
+          protectionReason: 'ROUND_LIMIT',
+        },
+      },
+      logs: [],
+      nextLogId: 1,
+    }
+    const { store } = setup(NOW, [], { initial })
+
+    const result = await store.confirmRepost('arch-old', 'arch-new', NOW)
+
+    expect(result.republishRound).toBe(3)
+    expect(result.overLimit).toBe(true)
+    expect(result.status).toBe('ARCHIVED')
+  })
+
+  it('records a repost when the new id is already in the current cache', async () => {
     const initial = {
       pool: {
         'old-id': {
@@ -723,9 +802,12 @@ describe('offline / repost', () => {
       { initial },
     )
 
-    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({ code: 'ITEM_ID_EXISTS' })
-    expect(pool(backend)['old-id'].status).toBe('OFFLINED')
-    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(0)
+    const result = await store.confirmRepost('old-id', 'new-id', NOW)
+
+    expect(result.itemId).toBe('new-id')
+    expect(result.title).toBe('item new-id')
+    expect(pool(backend)['old-id'].status).toBe('REPOSTED')
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(1)
   })
 })
 
@@ -862,7 +944,7 @@ describe('additional boundary cases', () => {
     })
   })
 
-  it('rejects repost when lineage already reached two rounds', async () => {
+  it('records a third repost and marks it over limit', async () => {
     const initial = {
       pool: {
         'old-id': {
@@ -877,10 +959,18 @@ describe('additional boundary cases', () => {
       logs: [],
       nextLogId: 1,
     }
-    const { store } = setup(NOW, [], { initial })
+    const { store, backend } = setup(NOW, [], { initial })
 
-    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({
-      code: 'ROUND_LIMIT',
-    })
+    const result = await store.confirmRepost('old-id', 'new-id', NOW)
+
+    expect(result.republishRound).toBe(3)
+    expect(result.overLimit).toBe(true)
+    expect(result.status).toBe('ARCHIVED')
+    const repostLog = logs(backend).find((entry) => entry.action === 'REPOST')
+    expect(repostLog.data.overLimit).toBe(true)
+
+    const dashboard = await store.getDashboard(NOW)
+    expect(dashboard.queue.some((row) => row.itemId === 'new-id')).toBe(false)
+    expect(dashboard.archived.some((row) => row.itemId === 'new-id' && row.overLimit)).toBe(true)
   })
 })

@@ -199,7 +199,7 @@ async function loadManualItems() {
       merged.set(itemId, { ...(merged.get(itemId) || {}), ...item, source: 'excel' })
     }
     const offlined = new Set((dashboard.value?.offlined || []).map((row) => String(row.itemId)))
-    const terminal = new Set(['OFFLINED', 'REPOSTED', 'CANCELED', 'ARCHIVED'])
+    const terminal = new Set(['REPOSTED', 'CANCELED'])
     const poolStatuses = dashboard.value?.pool_statuses || {}
     manualItems.value = [...merged.values()].filter((item) => {
       const itemId = String(item.itemId)
@@ -336,7 +336,8 @@ function countdown(item) {
 
 function repostReady(item) {
   void tick.value
-  return Boolean(item.repostAvailableAt) && new Date(item.repostAvailableAt).getTime() <= Date.now()
+  // W0-3：记录重发不受 24 小时静置限制；倒计时仅作提示
+  return Boolean(item?.itemId)
 }
 
 function retestCountdown(item) {
@@ -751,7 +752,7 @@ onUnmounted(() => {
             <i class="fa-solid fa-box-open text-warning" />下架区（暂存）
             <span class="rounded bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-500">{{ dashboard?.offlined.length ?? 0 }} 件</span>
           </p>
-          <p class="text-xs text-gray-400">不占 15 件排队池；满 24 小时可重发，也可直接移出</p>
+          <p class="text-xs text-gray-400">不占 15 件排队池；满 24 小时可重发（未满也可照实记录），也可直接移出</p>
         </div>
         <div class="mt-3 space-y-3">
           <article
@@ -786,6 +787,28 @@ onUnmounted(() => {
             </div>
           </article>
           <div v-if="!dashboard?.offlined.length" class="py-10 text-center text-sm text-gray-500">下架区暂无商品</div>
+        </div>
+      </div>
+
+      <div v-if="activeTab === 'offlined' && dashboard?.archived?.length" class="apple-card">
+        <p class="flex items-center gap-2 text-sm font-bold text-gray-800">
+          <i class="fa-solid fa-triangle-exclamation text-danger" />超限归档
+          <span class="rounded bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600">{{ dashboard.archived.length }} 件</span>
+        </p>
+        <p class="mt-1 text-xs text-gray-400">重发轮次超过两轮：照实记录，但不再进入推荐</p>
+        <div class="mt-3 space-y-2">
+          <div
+            v-for="item in dashboard.archived"
+            :key="item.itemId"
+            class="flex items-center gap-3 rounded-lg border border-red-100 bg-red-50/50 p-3"
+          >
+            <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="24" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold text-gray-800">{{ item.title || item.itemId }}</p>
+              <p class="mt-1 font-mono text-[10px] text-gray-400">{{ item.itemId }} · 第 {{ item.republishRound }} 轮</p>
+            </div>
+            <span class="rounded bg-red-100 px-2 py-1 text-[10px] font-bold text-red-700">超限</span>
+          </div>
         </div>
       </div>
 

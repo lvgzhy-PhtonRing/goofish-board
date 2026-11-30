@@ -42,7 +42,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  function updateRow(state, item, { status, lineageId, repostRound, now, inPoolAt, protectionReason }) {
+  function updateRow(state, item, { status, lineageId, repostRound, now, inPoolAt, protectionReason, overLimit }) {
     const prev = state.pool[item.itemId] || {}
     const next = {
       itemId: item.itemId,
@@ -70,6 +70,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       optimizationBaselineCtr: prev.optimizationBaselineCtr ?? null,
       lastDiagnosis: item.advice ?? prev.lastDiagnosis ?? '',
       protectionReason: protectionReason !== undefined ? protectionReason : prev.protectionReason ?? null,
+      overLimit: overLimit !== undefined ? Boolean(overLimit) : Boolean(prev.overLimit),
       dataUpdatedAt: formatIso(now),
       picUrl: item.picUrl ?? prev.picUrl ?? '',
     }
@@ -402,6 +403,9 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       .filter((row) => row.status === 'RETESTING')
       .map((row) => apiRow(row, { recovered: recoveredIds.has(row.itemId) }))
     const offlined = bucket('OFFLINED')
+    const archived = stored
+      .filter((row) => row.status === 'ARCHIVED')
+      .map((row) => apiRow(row))
 
     const picById = {}
     if (cache.available) {
@@ -431,6 +435,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       retesting,
       optimization_candidates: optimizationCandidates,
       offlined,
+      archived,
       protected: protectedList,
       capacity_waitlist: waitlist,
     }
@@ -587,43 +592,123 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  async function confirmCdpRepost(newItemId, oldItemId, extra = {}, now = new Date()) {
-    const nextId = String(newItemId || '').trim()
+  /**
+   * 记录一次重发（照实记录，不因 24 小时 / 新 ID 已抓到 / 轮次超限而拒绝）。
+   * confirmCdpRepost 与 confirmRepost 都走这里。
+   */
+  async function recordRepost(oldItemId, newItemId, options = {}, now = new Date()) {
     const prevId = String(oldItemId || '').trim()
-    if (!nextId || !prevId || nextId === prevId) {
-      throw new RepublishError('ITEM_ID_INVALID', '请选择不同的新旧商品 ID。')
+    const nextId = String(newItemId || '').trim()
+    if (!prevId || !nextId) {
+      throw new RepublishError('ITEM_ID_INVALID', '请选择新旧商品 ID。')
     }
+    if (prevId === nextId) {
+      throw new RepublishError('ITEM_ID_INVALID', '旧商品与新商品 ID 不能相同。')
+    }
+    if (nextId.length > 64) {
+      throw new RepublishError('INVALID_NEW_ITEM_ID', '新商品 ID 过长。')
+    }
+
+    const extra = options.extra || {}
+    const confirmMerge = Boolean(options.confirmMerge)
+    const occurred = options.occurredAt ? parseDateTime(options.occurredAt) || now : now
+    const cache = parseVitalityCache(await readVitality(), now)
+
     return mutate(async (state) => {
-      // W0-6：同一对（旧、新）已记录过重发 → 直接返回现状，不改状态、不改轮次、不重复写日志
+      // 同一对（旧、新）已记录 → 不新增（W0-6）
       const existing = state.logs.find(
         (entry) =>
           entry.action === 'REPOST' &&
+          !entry.data?.revoked &&
           String(entry.itemId) === prevId &&
           String(entry.relatedItemId) === nextId,
       )
       if (existing) {
         return apiRow(state.pool[nextId] || { itemId: nextId })
       }
+
       const old = state.pool[prevId]
       const lineageId = old?.lineageId || prevId
-      const newRound = (old?.republishRound || 0) + 1
-      if (newRound > 2) {
-        throw new RepublishError('ROUND_LIMIT', '该商品谱系已达到两轮重发上限。')
+
+      // 旧商品已关联到其他新 ID → 拒绝
+      if (old && old.status === 'REPOSTED') {
+        const other = state.logs.find(
+          (entry) =>
+            entry.action === 'REPOST' &&
+            !entry.data?.revoked &&
+            String(entry.itemId) === prevId &&
+            String(entry.relatedItemId) !== nextId,
+        )
+        if (other) {
+          throw new RepublishError(
+            'ALREADY_REPOSTED',
+            `旧商品已重发到 ${other.relatedItemId}，不能再关联其他新商品。`,
+          )
+        }
       }
+
+      // 新 ID 已在池中
+      const nextRow = state.pool[nextId]
+      if (nextRow && nextRow.lineageId !== lineageId) {
+        const independent =
+          nextRow.lineageId === nextId &&
+          (nextRow.republishRound || 0) === 0 &&
+          ['QUEUING', 'PROTECTED', 'RETESTING'].includes(nextRow.status)
+        if (independent && !confirmMerge) {
+          throw new RepublishError(
+            'NEEDS_MERGE_CONFIRM',
+            '新商品已作为独立上新记录存在，确认并入旧商品血缘吗？',
+          )
+        }
+        if (independent && confirmMerge) {
+          // 原“上新”日志保留并标注已改为重发
+          const newListingLog = state.logs.find(
+            (entry) => entry.action === 'NEW_LISTING' && String(entry.itemId) === nextId,
+          )
+          if (newListingLog) {
+            newListingLog.remark = `${newListingLog.remark || ''}（已改为重发）`
+            newListingLog.data = { ...(newListingLog.data || {}), changedToRepost: true }
+          }
+        } else if (!independent) {
+          throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于其他重发记录中。')
+        }
+      }
+
+      // 新商品信息：活力缓存 → extra → 旧记录
+      const cached = cache.available
+        ? cache.items.find((item) => String(item?.itemId || '').trim() === nextId)
+        : null
+      const title = cached?.title ?? extra.title ?? old?.title ?? ''
+      const price = cached?.price ?? extra.price ?? old?.price ?? ''
+      const picUrl = cached?.picUrl ?? extra.picUrl ?? old?.picUrl ?? ''
+      const createTime = cached?.createTime ?? extra.createTime ?? null
+
+      const beforeOld = old ? { ...old } : null
+      const beforeNew = nextRow ? { ...nextRow } : null
+
+      const newRound = (old?.republishRound || 0) + 1
+      const overLimit = newRound > 2
+      const noOfflineRecord = !old || old.status !== 'OFFLINED'
+      const offlined = old?.offlinedAt ? parseDateTime(old.offlinedAt) : null
+      const cooldownActive = Boolean(
+        offlined && occurred.getTime() - offlined.getTime() < 24 * 3_600_000,
+      )
+
+      // 旧商品 → REPOSTED
       if (old) {
         old.status = 'REPOSTED'
         old.republishRound = newRound
         old.protectionReason = null
-        old.dataUpdatedAt = formatIso(now)
+        old.dataUpdatedAt = formatIso(occurred)
       } else {
         state.pool[prevId] = {
           itemId: prevId,
           lineageId,
-          title: extra.matchedTitle || '',
-          price: extra.matchedPrice || '',
+          title: extra.matchedTitle ?? '',
+          price: extra.matchedPrice ?? '',
           stock: '',
           sales: '',
-          createTime: extra.matchedCreateTime || null,
+          createTime: extra.matchedCreateTime ?? null,
           listingAgeDays: null,
           priorityLevel: null,
           queueKind: null,
@@ -640,19 +725,22 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
           optimizationBaselineCtr: null,
           lastDiagnosis: '',
           protectionReason: null,
-          dataUpdatedAt: formatIso(now),
+          overLimit: false,
+          dataUpdatedAt: formatIso(occurred),
           picUrl: '',
         }
       }
+
+      // 新商品
       const newStatus = newRound >= 2 ? 'ARCHIVED' : 'PROTECTED'
       const newReason = newRound >= 2 ? 'ROUND_LIMIT' : 'WAITING_NEW_LISTING_DATA'
       const item = {
         itemId: nextId,
-        title: extra.title ?? '',
-        price: extra.price ?? '',
+        title,
+        price,
         stock: '',
         sales: '',
-        createTime: extra.createTime ?? null,
+        createTime,
         listingAgeDays: 0,
         exposure7d: 0,
         views7d: 0,
@@ -661,38 +749,51 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         orderCount: 0,
         queueKind: null,
         priority: null,
-        advice: 'CDP 新增确认：重发，等待新商品数据',
-        picUrl: extra.picUrl ?? '',
+        advice: '重发记录：已记录新版上架，等待新商品数据',
+        picUrl,
       }
       updateRow(state, item, {
         status: newStatus,
         lineageId,
         repostRound: newRound,
-        now,
+        now: occurred,
         inPoolAt: null,
         protectionReason: newReason,
+        overLimit,
       })
+
       log(state, {
         itemId: prevId,
         relatedItemId: nextId,
-        title: item.title || old?.title || '',
+        title,
         repostRound: newRound,
         action: 'REPOST',
-        now,
-        remark: 'CDP 新增确认：重发',
+        now: occurred,
+        remark: overLimit ? '重发照实记录（超过两轮，标为超限）' : '重发照实记录',
+        data: {
+          ...(overLimit ? { overLimit: true } : {}),
+          ...(noOfflineRecord ? { offlineUnknown: true } : {}),
+          ...(cooldownActive ? { cooldownActive: true } : {}),
+          before: { old: beforeOld, new: beforeNew },
+        },
       })
       if (newRound >= 2) {
         log(state, {
           itemId: nextId,
-          title: item.title,
+          title,
           repostRound: newRound,
           action: 'ARCHIVE',
-          now,
-          remark: 'lineage 已达到两轮重发上限',
+          now: occurred,
+          remark: overLimit ? '重发轮次超过两轮，标为超限' : 'lineage 已达到两轮重发上限',
+          data: overLimit ? { overLimit: true } : {},
         })
       }
       return apiRow(state.pool[nextId])
     })
+  }
+
+  async function confirmCdpRepost(newItemId, oldItemId, extra = {}, now = new Date(), options = {}) {
+    return recordRepost(oldItemId, newItemId, { extra, ...options }, now)
   }
 
   async function confirmOffline(itemId, { offlineConfirmed, materialsPrepared } = {}, now = new Date()) {
@@ -831,88 +932,8 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  async function confirmRepost(itemId, newItemId, now = new Date()) {
-    const nextId = String(newItemId || '').trim()
-    if (!nextId || nextId.length > 64 || nextId === itemId) {
-      throw new RepublishError('INVALID_NEW_ITEM_ID', '请输入不同于旧商品且有效的新商品 ID。')
-    }
-    const cache = parseVitalityCache(await readVitality(), now)
-    return mutate(async (state) => {
-      const old = state.pool[itemId]
-      if (!old || old.status !== 'OFFLINED') {
-        throw new RepublishError('INVALID_STATE', '该商品未处于下架静置状态。')
-      }
-      const offlinedAt = parseDateTime(old.offlinedAt)
-      if (!offlinedAt) {
-        throw new RepublishError('OFFLINE_TIME_INVALID', '缺少有效的下架时间，不能确认重发。')
-      }
-      if (now.getTime() - offlinedAt.getTime() < 24 * 3_600_000) {
-        throw new RepublishError('COOLDOWN_ACTIVE', '下架静置未满 24 小时，暂不能确认重发。')
-      }
-      if (state.pool[nextId]) {
-        throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于重发履历中。')
-      }
-      if (cache.available && cache.items.some((item) => String(item?.itemId || '').trim() === nextId)) {
-        throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于当前活力数据中。')
-      }
-
-      const newRound = (old.republishRound || 0) + 1
-      if (newRound > 2) {
-        throw new RepublishError('ROUND_LIMIT', '该商品 lineage 已达到两轮重发上限。')
-      }
-      const lineageId = old.lineageId
-      const newStatus = newRound >= 2 ? 'ARCHIVED' : 'PROTECTED'
-      const newReason = newRound >= 2 ? 'ROUND_LIMIT' : 'WAITING_NEW_LISTING_DATA'
-      old.status = 'REPOSTED'
-      old.republishRound = newRound
-      old.dataUpdatedAt = formatIso(now)
-      state.pool[nextId] = {
-        itemId: nextId,
-        lineageId,
-        title: old.title,
-        price: old.price,
-        stock: old.stock,
-        sales: old.sales,
-        createTime: null,
-        listingAgeDays: 0,
-        priorityLevel: null,
-        exposure7d: 0,
-        views7d: 0,
-        ctr7d: 0,
-        inquiryCount: 0,
-        orderCount: 0,
-        inPoolAt: null,
-        status: newStatus,
-        republishRound: newRound,
-        offlinedAt: null,
-        optimizationStartedAt: null,
-        optimizationBaselineCtr: null,
-        lastDiagnosis: '',
-        protectionReason: newReason,
-        dataUpdatedAt: formatIso(now),
-        picUrl: old.picUrl || '',
-      }
-      log(state, {
-        itemId,
-        relatedItemId: nextId,
-        title: old.title,
-        repostRound: newRound,
-        action: 'REPOST',
-        now,
-        remark: '用户确认新版已在闲鱼上架',
-      })
-      if (newRound >= 2) {
-        log(state, {
-          itemId: nextId,
-          title: old.title,
-          repostRound: newRound,
-          action: 'ARCHIVE',
-          now,
-          remark: 'lineage 已达到两轮重发上限',
-        })
-      }
-      return apiRow(state.pool[nextId])
-    })
+  async function confirmRepost(itemId, newItemId, now = new Date(), options = {}) {
+    return recordRepost(itemId, newItemId, options, now)
   }
 
   async function cancelItem(itemId, now = new Date()) {
@@ -951,6 +972,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     getDashboard,
     startOptimization,
     confirmNewListing,
+    recordRepost,
     confirmCdpRepost,
     confirmOffline,
     manualOffline,

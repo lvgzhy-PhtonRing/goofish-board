@@ -455,6 +455,7 @@ export function apiRow(row, { recovered = false } = {}) {
     protectionReason: row.protectionReason,
     advice: row.lastDiagnosis || '',
     metricsMissing: ['WAITING_NEW_LISTING_DATA', 'METRICS_INCOMPLETE'].includes(row.protectionReason),
+    overLimit: Boolean(row.overLimit),
     recovered,
     picUrl: row.picUrl || '',
   }
