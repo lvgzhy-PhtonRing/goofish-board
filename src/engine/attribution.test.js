@@ -314,4 +314,27 @@ describe('compare', () => {
     })
     expect(result.controlIds).not.toContain('c1')
   })
+
+  it('returns INVALID_ACTION without action time', () => {
+    const result = compare({
+      action: { itemId: 'a' },
+      snapshots: [baseline, effect],
+      today: NOW,
+    })
+    expect(result.status).toBe('missing')
+    expect(result.reason).toBe('INVALID_ACTION')
+  })
+
+  it('returns ITEM_NOT_IN_SNAPSHOT when the target row is missing', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [
+        snapshot('2026-11-12', '2026-11-18', [row('c1', 200)]),
+        snapshot('2026-11-21', '2026-11-27', [row('a', 180), row('c1', 240)]),
+      ],
+      today: NOW,
+    })
+    expect(result.status).toBe('missing')
+    expect(result.reason).toBe('ITEM_NOT_IN_SNAPSHOT')
+  })
 })

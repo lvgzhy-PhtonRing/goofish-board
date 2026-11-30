@@ -48,6 +48,18 @@ const ranges = [
   { key: '30', label: '30天', days: 30 },
   { key: 'all', label: '全部', days: null },
 ]
+const TYPE_LABELS = {
+  discovered: '上新',
+  repost: '重发',
+  price_change: '降价',
+  edit: '编辑',
+  title_change: '改标题',
+  image_change: '换首图',
+  offline: '下架',
+  sold: '售出',
+  pay_increment: '支付增加',
+  refund_increment: '退款增加',
+}
 const CONTEXT_METRICS = [
   { key: 'showPv', label: '曝光次数' },
   { key: 'showUv', label: '曝光人数' },
@@ -367,7 +379,7 @@ onMounted(load)
                   {{ card.title || card.itemId }}
                 </p>
                 <p class="text-[10px] text-gray-400">
-                  {{ card.events.map((entry) => entry.type).join(' / ') }}
+                  {{ card.events.map((entry) => TYPE_LABELS[entry.type] || entry.type).join(' / ') }}
                 </p>
               </div>
               <button
