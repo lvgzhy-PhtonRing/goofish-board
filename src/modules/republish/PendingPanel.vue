@@ -100,6 +100,7 @@ async function confirmCdpItem(item, value) {
         matched: oldId,
         oldItemId: oldId,
         score: extra.score ?? 1,
+        createTime: extra.createTime || '',
         confirmedBy: 'user',
       },
     })
