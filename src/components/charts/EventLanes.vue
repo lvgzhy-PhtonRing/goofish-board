@@ -8,6 +8,7 @@ const props = defineProps({
   bands: { type: Array, default: () => [] },
   selected: { type: String, default: '' },
   showResults: { type: Boolean, default: false },
+  eventDays: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['select', 'toggle-results'])
 
@@ -67,6 +68,12 @@ const resultMarks = computed(() => marksFor('results'))
 const selectedIndex = computed(() =>
   props.series.findIndex((point) => point.day === props.selected),
 )
+const eventIndexSet = computed(() => new Set(props.eventDays || []))
+const eventIndices = computed(() =>
+  props.series
+    .map((point, index) => (eventIndexSet.value.has(point.day) ? index : -1))
+    .filter((index) => index >= 0),
+)
 const hitWidth = computed(() => plotW / Math.max(props.series.length - 1, 1))
 
 function selectPoint(point) {
@@ -82,6 +89,20 @@ function selectPoint(point) {
       <text v-if="showResults" :x="PAD.left" :y="LANES.result + 10" class="fill-gray-400 text-[10px]">
         结果
       </text>
+
+      <!-- 事件日纵向虚线 -->
+      <line
+        v-for="index in eventIndices"
+        :key="`ev${index}`"
+        :x1="x(index)"
+        :x2="x(index)"
+        :y1="0"
+        :y2="H - 16"
+        stroke="#f59e0b"
+        stroke-dasharray="3 3"
+        stroke-width="1"
+        opacity="0.35"
+      />
 
       <g v-for="(band, index) in visibleBands" :key="`band${index}`">
         <rect

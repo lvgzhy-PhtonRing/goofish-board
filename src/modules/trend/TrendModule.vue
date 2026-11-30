@@ -200,6 +200,16 @@ const selectedCards = computed(() => {
   })
 })
 
+const selectedSummary = computed(() => {
+  const list = dayEvents.value.byDay[selected.value]?.actions || []
+  const counts = {}
+  for (const event of list) counts[event.type] = (counts[event.type] || 0) + 1
+  return Object.entries(counts)
+    .map(([type, count]) => `${TYPE_LABELS[type] || type} ${count} 件`)
+    .join(' · ')
+})
+const selectedThumbs = computed(() => selectedCards.value.slice(0, 3))
+
 function statusText(result) {
   if (!result) return ''
   if (result.reason === 'NO_BASELINE') return '缺动作前 7 天内的快照'
@@ -319,6 +329,7 @@ onMounted(load)
           :uv-key="currentGroup.uv"
           chat-key="chatUv"
           :selected="selected"
+          :event-days="Object.keys(dayEvents.byDay)"
           @select="selectedDay = $event"
         />
         <EventLanes
@@ -327,6 +338,7 @@ onMounted(load)
           :bands="dayEvents.bands"
           :selected="selected"
           :show-results="showResults"
+          :event-days="Object.keys(dayEvents.byDay)"
           @select="selectedDay = $event"
           @toggle-results="showResults = !showResults"
         />
@@ -379,6 +391,24 @@ onMounted(load)
 
       <div class="apple-card">
         <p class="text-sm font-bold text-gray-800">当天事件与商品</p>
+        <p v-if="selectedSummary" class="mt-1 text-xs font-semibold text-primary">
+          {{ selectedSummary }}
+        </p>
+        <div v-if="selectedThumbs.length" class="mt-2 flex gap-2">
+          <button
+            v-for="thumb in selectedThumbs"
+            :key="thumb.itemId"
+            class="cursor-pointer"
+            @click="openProduct && openProduct(thumb.itemId)"
+          >
+            <ProductThumb
+              :item-id="thumb.itemId"
+              :pic-url="thumb.event.picUrl || ''"
+              :base="config.supabaseUrl"
+              :size="36"
+            />
+          </button>
+        </div>
         <p v-if="!selectedCards.length" class="mt-3 text-xs text-gray-400">
           当天无关联商品事件
         </p>

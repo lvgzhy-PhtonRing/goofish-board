@@ -8,6 +8,7 @@ const props = defineProps({
   uvKey: { type: String, required: true },
   chatKey: { type: String, default: '' },
   selected: { type: String, default: '' },
+  eventDays: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['select'])
 
@@ -88,22 +89,50 @@ function chatSegments() {
   return result
 }
 
+// 平滑曲线：Catmull-Rom → 三次贝塞尔；缺值段仍是独立路径，不跨缺口连线。
+function smoothPath(points) {
+  if (points.length < 2) return ''
+  let d = `M ${points[0].x},${points[0].y}`
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i - 1] || points[i]
+    const p1 = points[i]
+    const p2 = points[i + 1]
+    const p3 = points[i + 2] || p2
+    const cp1x = p1.x + (p2.x - p0.x) / 6
+    const cp1y = p1.y + (p2.y - p0.y) / 6
+    const cp2x = p2.x - (p3.x - p1.x) / 6
+    const cp2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C ${cp1x},${cp1y} ${cp2x},${cp2y} ${p2.x},${p2.y}`
+  }
+  return d
+}
+
 const pvSegments = computed(() => segments(props.pvKey))
 const uvSegments = computed(() => segments(props.uvKey))
 const chatSeries = computed(() => (props.chatKey ? chatSegments() : []))
-const selectedIndex = computed(() => props.series.findIndex((point) => point.day === props.selected))
+const selectedIndex = computed(() =>
+  props.series.findIndex((point) => point.day === props.selected),
+)
 
 const ticks = computed(() => {
   const max = maxValue.value
   return [0, Math.round(max / 2), max]
 })
 
-const labels = computed(() => {
-  const n = props.series.length
-  if (!n) return []
-  const step = Math.max(1, Math.ceil(n / 7))
-  return props.series.filter((point, index) => index % step === 0 || index === n - 1)
-})
+const eventIndexSet = computed(() => new Set(props.eventDays || []))
+const eventIndices = computed(() =>
+  props.series
+    .map((point, index) => (eventIndexSet.value.has(point.day) ? index : -1))
+    .filter((index) => index >= 0),
+)
+
+const labels = computed(() =>
+  props.series.map((point, index) => ({
+    day: point.day,
+    index,
+    text: point.day.endsWith('-01') ? point.day.slice(5) : point.day.slice(8),
+  })),
+)
 
 const hitWidth = computed(() => plotW / Math.max(props.series.length - 1, 1))
 
@@ -139,20 +168,34 @@ function selectPoint(point) {
         {{ tick }}
       </text>
 
+      <!-- 事件日纵向贯穿虚线 -->
+      <line
+        v-for="index in eventIndices"
+        :key="`ev${index}`"
+        :x1="x(index)"
+        :x2="x(index)"
+        :y1="PAD.top"
+        :y2="PAD.top + plotH"
+        stroke="#f59e0b"
+        stroke-dasharray="3 3"
+        stroke-width="1"
+        opacity="0.45"
+      />
+
       <line
         v-if="selectedIndex >= 0"
         :x1="x(selectedIndex)"
         :x2="x(selectedIndex)"
         :y1="PAD.top"
         :y2="PAD.top + plotH"
-        stroke="#d1d5db"
+        stroke="#9ca3af"
         stroke-dasharray="4 3"
       />
 
       <template v-for="(seg, si) in uvSegments" :key="`uv${si}`">
-        <polyline
+        <path
           v-if="seg.length > 1"
-          :points="seg.map((p) => `${p.x},${p.y}`).join(' ')"
+          :d="smoothPath(seg)"
           fill="none"
           stroke="#6b7280"
           stroke-width="1.5"
@@ -163,9 +206,9 @@ function selectPoint(point) {
       </template>
 
       <template v-for="(seg, si) in pvSegments" :key="`pv${si}`">
-        <polyline
+        <path
           v-if="seg.length > 1"
-          :points="seg.map((p) => `${p.x},${p.y}`).join(' ')"
+          :d="smoothPath(seg)"
           fill="none"
           stroke="#0066cc"
           stroke-width="2"
@@ -174,15 +217,16 @@ function selectPoint(point) {
         <circle v-else :cx="seg[0].x" :cy="seg[0].y" r="3" fill="#0066cc" />
       </template>
 
+      <!-- 每天刻度 -->
       <text
         v-for="point in labels"
         :key="`l${point.day}`"
-        :x="x(series.indexOf(point))"
+        :x="x(point.index)"
         :y="H - 8"
         text-anchor="middle"
-        class="fill-gray-400 text-[10px]"
+        class="fill-gray-400 text-[9px]"
       >
-        {{ point.day.slice(5) }}
+        {{ point.text }}
       </text>
 
       <rect
@@ -218,9 +262,9 @@ function selectPoint(point) {
         stroke="#f3f4f6"
       />
       <template v-for="(seg, si) in chatSeries" :key="`c${si}`">
-        <polyline
+        <path
           v-if="seg.length > 1"
-          :points="seg.map((p) => `${p.x},${p.y}`).join(' ')"
+          :d="smoothPath(seg)"
           fill="none"
           stroke="#ff9500"
           stroke-width="1.5"
@@ -240,6 +284,9 @@ function selectPoint(point) {
       </span>
       <span v-if="chatKey" class="flex items-center gap-1">
         <span class="inline-block h-0.5 w-5 bg-warning"></span>询单
+      </span>
+      <span class="flex items-center gap-1">
+        <span class="inline-block h-0.5 w-5 border-t border-dashed border-amber-500"></span>事件日
       </span>
     </div>
   </div>
