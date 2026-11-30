@@ -8,6 +8,7 @@ import {
 } from '../../services/automationApi.js'
 import { buildDailySeries, buildDayEvents, METRIC_KEYS } from '../../engine/trend.js'
 import { mergeEvents } from '../../services/eventMerge.js'
+import TrendChart from '../../components/charts/TrendChart.vue'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -38,6 +39,9 @@ const ranges = [
   { key: 'all', label: '全部', days: null },
 ]
 
+const currentGroup = computed(
+  () => groups.find((group) => group.key === indicator.value) || groups[0],
+)
 const series = computed(() => buildDailySeries(dailyRows.value))
 const mergedEvents = computed(() => mergeEvents(rawEvents.value))
 const dayEvents = computed(() =>
@@ -161,7 +165,16 @@ onMounted(load)
       <p v-else-if="!visibleSeries.length" class="py-16 text-center text-sm text-gray-500">
         暂无全店逐日数据
       </p>
-      <div v-else class="py-16 text-center text-sm text-gray-400">主图待接入（T3）</div>
+      <div v-else class="p-2">
+        <TrendChart
+          :series="visibleSeries"
+          :pv-key="currentGroup.pv"
+          :uv-key="currentGroup.uv"
+          chat-key="chatUv"
+          :selected="selected"
+          @select="selectedDay = $event"
+        />
+      </div>
     </section>
   </div>
 </template>
