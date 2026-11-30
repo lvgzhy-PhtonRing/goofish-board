@@ -104,7 +104,7 @@ export async function fetchEvents(config, session, onSession, limit = 1000) {
   return rest(
     config,
     session,
-    `goofish_events?order=occurred_at.desc&limit=${limit}&select=*`,
+    `goofish_events?status=eq.active&order=occurred_at.desc&limit=${limit}&select=*`,
     {},
     onSession,
   )
