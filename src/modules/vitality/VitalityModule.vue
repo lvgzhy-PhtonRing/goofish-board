@@ -100,6 +100,12 @@ const items = computed(() => {
     const cdpStatus = vitalityStatus.value.statusById.get(String(item.itemId || ''))
     return { ...item, ctr, cdpStatus }
   })
+  // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
+  if (statusAvailable.value && activeGroup.value !== 'onsale') {
+    for (const extra of vitalityStatus.value.missingExtra || []) {
+      list.push({ ...extra, ctr: null })
+    }
+  }
   const key = sortKey.value
   const dir = sortDir.value === 'asc' ? 1 : -1
   list.sort((a, b) => {

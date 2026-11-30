@@ -62,8 +62,21 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     statusById.set(itemId, { key: 'missing', label: 'CDP 已无' })
   }
 
+  const missingExtra = []
+  for (const [itemId, event] of eventById.entries()) {
+    if (vitalityIds.has(itemId)) continue
+    if (onSaleIds.has(itemId)) continue
+    const data = event?.data || {}
+    missingExtra.push({
+      itemId,
+      title: data.title || '',
+      price: data.price || '',
+      cdpStatus: { key: event?.type === 'sold' ? 'sold' : 'offline', label: event?.type === 'sold' ? '售出' : '下架', event },
+    })
+  }
+
   const missingCount = cdpAvailable
-    ? (items || []).filter((item) => !onSaleIds.has(String(item?.itemId || ''))).length
+    ? (items || []).filter((item) => !onSaleIds.has(String(item?.itemId || ''))).length + missingExtra.length
     : 0
 
   return {
@@ -73,6 +86,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     statusById,
     cdpCount: onSaleIds.size,
     missingCount,
+    missingExtra,
     newCdpCount: cdpItems
       ? (cdpItems || []).filter((item) => !vitalityIds.has(String(item?.itemId || ''))).length
       : 0,
