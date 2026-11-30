@@ -13,10 +13,9 @@ const props = defineProps({
 const emit = defineEmits(['select', 'toggle-results'])
 
 const W = 1000
-const H = 96
-const PAD = { left: 56, right: 20 }
+const H = 96const PAD = { left: 56, right: 20 }
 const plotW = W - PAD.left - PAD.right
-const LANES = { promo: 8, action: 38, result: 68 }
+const LANES = { promo: 8, action: 36, result: 86 }
 const hover = ref(null)
 
 const xScale = computed(() => makeXScale(props.series.length, plotW, PAD.left))
@@ -76,20 +75,26 @@ const promoStartMarks = computed(() => {
   }
   return [...map.values()]
 })
-function markDx(index) {
-  return promoIndexSet.value.has(index) ? -11 : 0
-}
 
-function promoDx(index) {
-  return actionIndexSet.value.has(index) ? 11 : 0
+// 同一天多个动作上下堆叠：每个 index 分配 slot 0 / 1（促销优先占上行）
+const slotByIndex = computed(() => {
+  const map = new Map()
+  const assign = (index, key) => {
+    if (!map.has(index)) map.set(index, {})
+    const slots = map.get(index)
+    if (slots[key] === undefined) slots[key] = Object.keys(slots).length
+    return slots[key]
+  }
+  for (const mark of promoStartMarks.value) assign(mark.index, 'promo')
+  for (const mark of actionMarks.value) assign(mark.index, 'action')
+  return map
+})
+function slotOf(index, key) {
+  return slotByIndex.value.get(index)?.[key] ?? 0
 }
-
-const promoIndexSet = computed(
-  () => new Set(promoStartMarks.value.map((mark) => mark.index)),
-)
-const actionIndexSet = computed(
-  () => new Set(actionMarks.value.map((mark) => mark.index)),
-)
+function slotY(index, key) {
+  return LANES.action + slotOf(index, key) * 24
+}
 const selectedIndex = computed(() =>
   props.series.findIndex((point) => point.day === props.selected),
 )
@@ -149,10 +154,10 @@ function selectPoint(point) {
       </g>
 
       <g v-for="mark in actionMarks" :key="`action${mark.day}`">
-        <circle :cx="x(mark.index) + markDx(mark.index)" :cy="LANES.action" r="9" fill="#0066cc" />
+        <circle :cx="x(mark.index)" :cy="slotY(mark.index, 'action')" r="9" fill="#0066cc" />
         <text
-          :x="x(mark.index) + markDx(mark.index)"
-          :y="LANES.action + 4"
+          :x="x(mark.index)"
+          :y="slotY(mark.index, 'action') + 4"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
         >
@@ -160,12 +165,12 @@ function selectPoint(point) {
         </text>
       </g>
 
-      <!-- 促销开始：蓝色圆徽章（商品数），与动作一致 -->
+      <!-- 促销开始：紫色圆徽章，放上行 -->
       <g v-for="mark in promoStartMarks" :key="`promo${mark.index}`">
-        <circle :cx="x(mark.index) + promoDx(mark.index)" :cy="LANES.action" r="9" fill="#0066cc" />
+        <circle :cx="x(mark.index)" :cy="slotY(mark.index, 'promo')" r="9" fill="#7c3aed" />
         <text
-          :x="x(mark.index) + promoDx(mark.index)"
-          :y="LANES.action + 4"
+          :x="x(mark.index)"
+          :y="slotY(mark.index, 'promo') + 4"
           text-anchor="middle"
           class="fill-white text-[9px] font-bold"
         >
