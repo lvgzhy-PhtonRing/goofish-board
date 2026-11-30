@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest'
+import { compare } from './attribution.js'
+
+const ACTION = { itemId: 'a', occurredAt: '2026-11-20T10:00:00+08:00', type: 'edit' }
+const NOW = new Date('2026-11-28T10:00:00+08:00')
+
+function row(itemId, exposure, extra = {}) {
+  return {
+    itemId,
+    exposure,
+    exposurePeople: exposure,
+    viewCount: exposure,
+    viewPeople: exposure,
+    inquiry: 0,
+    ...extra,
+  }
+}
+
+function snapshot(windowStart, windowEnd, rows) {
+  return { windowStart, windowEnd, rows }
+}
+
+const baseline = snapshot('2026-11-12', '2026-11-18', [
+  row('a', 100),
+  row('c1', 200),
+  row('c2', 200),
+  row('c3', 200),
+  row('c4', 200),
+  row('c5', 200),
+])
+const effect = snapshot('2026-11-21', '2026-11-27', [
+  row('a', 180),
+  row('c1', 240),
+  row('c2', 240),
+  row('c3', 240),
+  row('c4', 240),
+  row('c5', 240),
+])
+
+describe('compare', () => {
+  it('computes expected/delta/lift with control correction', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      today: NOW,
+    })
+
+    expect(result.status).toBe('comparable')
+    expect(result.lowControl).toBe(false)
+    expect(result.controlIds).toHaveLength(5)
+    const exposure = result.metrics.exposure
+    expect(exposure.base).toBe(100)
+    expect(exposure.effect).toBe(180)
+    expect(exposure.expected).toBeCloseTo(120, 6)
+    expect(exposure.delta).toBeCloseTo(60, 6)
+    expect(exposure.lift).toBeCloseTo(0.5, 6)
+  })
+
+  it('marks lowControl with fewer than 5 controls', () => {
+    const smallBaseline = snapshot('2026-11-12', '2026-11-18', [
+      row('a', 100),
+      row('c1', 200),
+      row('c2', 200),
+      row('c3', 200),
+      row('c4', 200),
+    ])
+    const smallEffect = snapshot('2026-11-21', '2026-11-27', [
+      row('a', 180),
+      row('c1', 240),
+      row('c2', 240),
+      row('c3', 240),
+      row('c4', 240),
+    ])
+
+    const result = compare({ action: ACTION, snapshots: [smallBaseline, smallEffect], today: NOW })
+
+    expect(result.lowControl).toBe(true)
+    expect(result.metrics.exposure.expected).toBeNull()
+    expect(result.metrics.exposure.lift).toBeNull()
+  })
+
+  it('returns missing without baseline', () => {
+    const result = compare({ action: ACTION, snapshots: [effect], today: NOW })
+    expect(result.status).toBe('missing')
+    expect(result.reason).toBe('NO_BASELINE')
+  })
+
+  it('returns waiting when effect snapshot may still arrive', () => {
+    const result = compare({
+      action: { ...ACTION, occurredAt: '2026-11-26T10:00:00+08:00' },
+      snapshots: [snapshot('2026-11-20', '2026-11-25', [row('a', 100)])],
+      today: NOW,
+    })
+    expect(result.status).toBe('waiting')
+  })
+
+  it('returns missing when effect window has passed', () => {
+    const result = compare({
+      action: { ...ACTION, occurredAt: '2026-11-01T10:00:00+08:00' },
+      snapshots: [snapshot('2026-10-20', '2026-10-26', [row('a', 100)])],
+      today: NOW,
+    })
+    expect(result.status).toBe('missing')
+    expect(result.reason).toBe('NO_EFFECT')
+  })
+
+  it('marks mixed when another action overlaps the window', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      allActions: [ACTION, { itemId: 'a', occurredAt: '2026-11-23T10:00:00+08:00', type: 'price_change' }],
+      today: NOW,
+    })
+    expect(result.status).toBe('mixed')
+  })
+
+  it('ignores revoked actions when checking mixed', () => {
+    const result = compare({
+      action: ACTION,
+      snapshots: [baseline, effect],
+      allActions: [
+        ACTION,
+        { itemId: 'a', occurredAt: '2026-11-23T10:00:00+08:00', type: 'price_change', revoked: true },
+      ],
+      today: NOW,
+    })
+    expect(result.status).toBe('comparable')
+  })
+
+  it('returns null lift when baseline is zero', () => {
+    const zeroBase = snapshot('2026-11-12', '2026-11-18', [
+      row('a', 0),
+      row('c1', 100),
+      row('c2', 100),
+      row('c3', 100),
+      row('c4', 100),
+      row('c5', 100),
+    ])
+    const zeroEffect = snapshot('2026-11-21', '2026-11-27', [
+      row('a', 50),
+      row('c1', 200),
+      row('c2', 200),
+      row('c3', 200),
+      row('c4', 200),
+      row('c5', 200),
+    ])
+
+    const result = compare({ action: ACTION, snapshots: [zeroBase, zeroEffect], today: NOW })
+
+    expect(result.metrics.exposure.expected).toBe(0)
+    expect(result.metrics.exposure.lift).toBeNull()
+  })
+
+  it('reports negative delta when effect is below expectation', () => {
+    const weakEffect = snapshot('2026-11-21', '2026-11-27', [
+      row('a', 90),
+      row('c1', 240),
+      row('c2', 240),
+      row('c3', 240),
+      row('c4', 240),
+      row('c5', 240),
+    ])
+    const result = compare({ action: ACTION, snapshots: [baseline, weakEffect], today: NOW })
+
+    expect(result.metrics.exposure.delta).toBeLessThan(0)
+  })
+})

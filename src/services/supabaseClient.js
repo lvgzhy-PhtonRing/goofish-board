@@ -153,7 +153,7 @@ export async function signOut(config, session) {
   }
 }
 
-async function ensureSession(config, session, onSession) {
+export async function ensureSession(config, session, onSession) {
   if (!session?.accessToken) return null
   if (hasValidSession(session)) return session
   try {

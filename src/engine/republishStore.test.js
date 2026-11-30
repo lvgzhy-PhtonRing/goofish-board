@@ -92,6 +92,11 @@ function setup(now, items, { initial = null, cacheOptions = {} } = {}) {
     readState: backend.readState,
     writeState: backend.writeState,
     readVitality: async () => vitality,
+    // 测试固定阈值（等价于 20+ 件样本）；生产由 readShopStatus + computeCtrLines 计算
+    readShopStatus: async () => ({
+      payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+      lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+    }),
   })
   return {
     backend,
@@ -533,37 +538,40 @@ describe('startOptimization / retest', () => {
   })
 })
 
-describe('daily quota', () => {
-  it('enforces the total limit of three and resets at local midnight', async () => {
-    const { store, backend } = setup(NOW, [])
-    for (let minute = 0; minute < 3; minute += 1) {
-      await store.recordNewListing(new Date(NOW.getTime() + minute * 60_000))
-    }
-    await expect(store.recordNewListing(new Date(NOW.getTime() + 3 * 60_000))).rejects.toBeInstanceOf(
-      RepublishError,
-    )
-    const dashboard = await store.getDashboard(new Date(NOW.getTime() + 3 * 60_000))
-    expect(dashboard.quota).toEqual({
-      new_listings_today: 3,
-      reposts_today: 0,
-      remaining_suggested: 0,
-      locked: true,
-    })
-
-    const midnight = new Date(2026, 10, 23, 0, 0, 1)
-    const yesterday = new Date(2026, 10, 22, 23, 59, 59)
-    const fresh = setup(NOW, [])
-    await fresh.store.recordNewListing(yesterday)
-    const nextDay = await fresh.store.getDashboard(midnight)
-    expect(nextDay.quota.new_listings_today).toBe(0)
-    expect(nextDay.quota.reposts_today).toBe(0)
-    expect(nextDay.quota.remaining_suggested).toBe(3)
-    expect(nextDay.quota.locked).toBe(false)
-  })
-})
-
 describe('CDP new listing confirmation', () => {
-  it('confirms a real new listing once and counts it in quota', async () => {
+  it('allows five new listings and five reposts on the same day', async () => {
+    const offlinedAt = formatIso(new Date(NOW.getTime() - 24 * 3_600_000))
+    const initial = {
+      pool: Object.fromEntries(
+        Array.from({ length: 5 }, (_, i) => [
+          `off-${i}`,
+          {
+            itemId: `off-${i}`,
+            lineageId: `off-${i}`,
+            title: `off ${i}`,
+            status: 'OFFLINED',
+            republishRound: 0,
+            offlinedAt,
+          },
+        ]),
+      ),
+      logs: [],
+      nextLogId: 1,
+    }
+    const { store, backend } = setup(NOW, [], { initial })
+
+    for (let i = 0; i < 5; i += 1) {
+      await store.confirmNewListing(`nl-${i}`, {}, new Date(NOW.getTime() + i * 60_000))
+    }
+    for (let i = 0; i < 5; i += 1) {
+      await store.confirmRepost(`off-${i}`, `rp-${i}`, new Date(NOW.getTime() + (i + 5) * 60_000))
+    }
+
+    expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING')).toHaveLength(5)
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(5)
+  })
+
+  it('confirms a real new listing once', async () => {
     const { store, backend } = setup(NOW, [])
     const extra = { title: 'CDP New', price: '68.00', createTime: '2026-11-23 14:40:17', source: 'cdp' }
 
@@ -573,16 +581,32 @@ describe('CDP new listing confirmation', () => {
     expect(row.lineageId).toBe('new-1')
 
     const dashboard = await store.getDashboard(NOW)
-    expect(dashboard.quota.new_listings_today).toBe(1)
     expect(dashboard.protected.find((entry) => entry.itemId === 'new-1')).toBeTruthy()
 
     await store.confirmNewListing('new-1', extra, NOW)
-    const again = await store.getDashboard(NOW)
-    expect(again.quota.new_listings_today).toBe(1)
     expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-1')).toHaveLength(1)
+    // W0-6：重复确认不改状态、不重置指标
+    const after = pool(backend)['new-1']
+    expect(after.status).toBe('PROTECTED')
+    expect(after.protectionReason).toBe('WAITING_NEW_LISTING_DATA')
+    expect(after.exposure7d).toBe(0)
   })
 
-  it('confirms a repost with lineage and quota', async () => {
+  it('does not change data when a new listing is confirmed after a repost', async () => {
+    const { store, backend } = setup(NOW, [])
+    const extra = { title: 'CDP New X', price: '88.00', source: 'cdp' }
+
+    await store.confirmCdpRepost('new-x', 'old-x', extra, NOW)
+    const before = JSON.stringify(pool(backend))
+
+    await store.confirmNewListing('new-x', extra, NOW)
+
+    expect(JSON.stringify(pool(backend))).toBe(before)
+    expect(logs(backend).filter((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-x')).toHaveLength(0)
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-x')).toHaveLength(1)
+  })
+
+  it('confirms a repost with lineage', async () => {
     const { store, backend } = setup(NOW, [])
     const extra = {
       title: 'CDP New 2',
@@ -600,26 +624,18 @@ describe('CDP new listing confirmation', () => {
     expect(row.republishRound).toBe(1)
     expect(pool(backend)['old-2'].status).toBe('REPOSTED')
 
-    const dashboard = await store.getDashboard(NOW)
-    expect(dashboard.quota.reposts_today).toBe(1)
-
     await store.confirmCdpRepost('new-2', 'old-2', extra, NOW)
     expect(logs(backend).filter((entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-2')).toHaveLength(1)
+    // W0-6：重复确认不增加轮次、不把新商品改成 ARCHIVED
+    expect(pool(backend)['old-2'].republishRound).toBe(1)
+    expect(pool(backend)['new-2'].status).toBe('PROTECTED')
+    expect(pool(backend)['new-2'].republishRound).toBe(1)
   })
 
-  it('applies the daily quota to CDP confirmations', async () => {
-    const { store } = setup(NOW, [])
-    for (let minute = 0; minute < 3; minute += 1) {
-      await store.confirmNewListing(`new-${minute}`, {}, new Date(NOW.getTime() + minute * 60_000))
-    }
-    await expect(
-      store.confirmNewListing('new-3', {}, new Date(NOW.getTime() + 3 * 60_000)),
-    ).rejects.toBeInstanceOf(RepublishError)
-  })
 })
 
 describe('offline / repost', () => {
-  it('requires both checklist items and waits 24h before repost with lineage', async () => {
+  it('records a repost even before the 24h cooldown and flags it', async () => {
     const { store, backend } = setup(NOW, [makeItem('old-id', NOW)])
     await store.getDashboard(NOW)
 
@@ -637,26 +653,22 @@ describe('offline / repost', () => {
     expect(offline.status).toBe('OFFLINED')
     expect(offline.repostAvailableAt).toBe(formatIso(new Date(NOW.getTime() + 24 * 3_600_000)))
 
-    const tooEarly = new Date(NOW.getTime() + 24 * 3_600_000 - 1000)
-    await expect(store.confirmRepost('old-id', 'new-id-too-early', tooEarly)).rejects.toBeInstanceOf(
-      RepublishError,
+    // W0-3：下架 1 小时也能照实记录，日志标记 cooldownActive
+    const tooEarly = new Date(NOW.getTime() + 3_600_000)
+    const early = await store.confirmRepost('old-id', 'new-early', tooEarly)
+    expect(early.itemId).toBe('new-early')
+    const earlyLog = logs(backend).find(
+      (entry) => entry.action === 'REPOST' && entry.relatedItemId === 'new-early',
     )
-    const available = new Date(NOW.getTime() + 24 * 3_600_000)
-    await expect(store.confirmRepost('old-id', 'old-id', available)).rejects.toBeInstanceOf(RepublishError)
+    expect(earlyLog.data.cooldownActive).toBe(true)
 
-    const result = await store.confirmRepost('old-id', 'new-id', available)
-    expect(result.itemId).toBe('new-id')
-    expect(result.lineageId).toBe('old-id')
-    expect(result.republishRound).toBe(1)
-    expect(result.metricsMissing).toBe(true)
-    expect(pool(backend)['old-id']).toMatchObject({ status: 'REPOSTED', republishRound: 1 })
-    expect(pool(backend)['new-id']).toMatchObject({ status: 'PROTECTED', lineageId: 'old-id', republishRound: 1 })
-    expect(logs(backend).find((entry) => entry.action === 'REPOST' && entry.itemId === 'old-id').relatedItemId).toBe(
-      'new-id',
+    // 新旧 ID 相同仍拒绝
+    await expect(store.confirmRepost('old-id', 'old-id', tooEarly)).rejects.toBeInstanceOf(
+      RepublishError,
     )
   })
 
-  it('limits reposts to two per day and archives the second lineage round', async () => {
+  it('records multiple reposts per day and archives the second lineage round', async () => {
     const offlinedAt = formatIso(new Date(NOW.getTime() - 24 * 3_600_000))
     const initial = {
       pool: Object.fromEntries(
@@ -672,9 +684,7 @@ describe('offline / repost', () => {
 
     await store.confirmRepost('offlined-0', 'new-0', NOW)
     await store.confirmRepost('offlined-1', 'new-1', new Date(NOW.getTime() + 60_000))
-    await expect(
-      store.confirmRepost('offlined-2', 'new-2', new Date(NOW.getTime() + 120_000)),
-    ).rejects.toBeInstanceOf(RepublishError)
+    await store.confirmRepost('offlined-2', 'new-2', new Date(NOW.getTime() + 120_000))
 
     const secondDay = new Date(NOW.getTime() + 86_400_000)
     backend.payload.pool['round-one-item'] = {
@@ -690,10 +700,93 @@ describe('offline / repost', () => {
     const todayReposts = logs(backend).filter(
       (entry) => entry.action === 'REPOST' && entry.createdAt.slice(0, 10) === localDate(NOW),
     )
-    expect(todayReposts).toHaveLength(2)
+    expect(todayReposts).toHaveLength(3)
   })
 
-  it('rejects a new id already present in the current cache', async () => {
+  it('asks for merge confirmation when the new id is an independent listing', async () => {
+    const initial = {
+      pool: {
+        'old-id': {
+          itemId: 'old-id',
+          lineageId: 'old-id',
+          title: 'old',
+          status: 'OFFLINED',
+          republishRound: 0,
+          offlinedAt: formatIso(new Date(NOW.getTime() - 24 * 3_600_000)),
+        },
+        'new-id': {
+          itemId: 'new-id',
+          lineageId: 'new-id',
+          title: 'new',
+          status: 'PROTECTED',
+          republishRound: 0,
+        },
+      },
+      logs: [
+        {
+          logId: 1,
+          itemId: 'new-id',
+          relatedItemId: null,
+          title: 'new',
+          repostRound: 0,
+          action: 'NEW_LISTING',
+          createdAt: formatIso(NOW),
+          remark: 'CDP 新增确认：真实上新',
+          data: {},
+        },
+      ],
+      nextLogId: 2,
+    }
+    const { store, backend } = setup(NOW, [], { initial })
+
+    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({
+      code: 'NEEDS_MERGE_CONFIRM',
+    })
+    expect(pool(backend)['old-id'].status).toBe('OFFLINED')
+
+    const result = await store.confirmRepost('old-id', 'new-id', NOW, { confirmMerge: true })
+    expect(result.lineageId).toBe('old-id')
+    const newLog = logs(backend).find(
+      (entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-id',
+    )
+    expect(newLog.data.changedToRepost).toBe(true)
+    expect(newLog.remark).toContain('已改为重发')
+  })
+
+  it('flags offlineUnknown when the old item has no offline record', async () => {
+    const { store, backend } = setup(NOW, [])
+
+    await store.confirmRepost('ghost-old', 'ghost-new', NOW)
+
+    const repostLog = logs(backend).find((entry) => entry.action === 'REPOST')
+    expect(repostLog.data.offlineUnknown).toBe(true)
+  })
+
+  it('allows reposting an archived over-limit item', async () => {
+    const initial = {
+      pool: {
+        'arch-old': {
+          itemId: 'arch-old',
+          lineageId: 'arch-old',
+          title: 'archived',
+          status: 'ARCHIVED',
+          republishRound: 2,
+          protectionReason: 'ROUND_LIMIT',
+        },
+      },
+      logs: [],
+      nextLogId: 1,
+    }
+    const { store } = setup(NOW, [], { initial })
+
+    const result = await store.confirmRepost('arch-old', 'arch-new', NOW)
+
+    expect(result.republishRound).toBe(3)
+    expect(result.overLimit).toBe(true)
+    expect(result.status).toBe('ARCHIVED')
+  })
+
+  it('records a repost when the new id is already in the current cache', async () => {
     const initial = {
       pool: {
         'old-id': {
@@ -714,9 +807,12 @@ describe('offline / repost', () => {
       { initial },
     )
 
-    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({ code: 'ITEM_ID_EXISTS' })
-    expect(pool(backend)['old-id'].status).toBe('OFFLINED')
-    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(0)
+    const result = await store.confirmRepost('old-id', 'new-id', NOW)
+
+    expect(result.itemId).toBe('new-id')
+    expect(result.title).toBe('item new-id')
+    expect(pool(backend)['old-id'].status).toBe('REPOSTED')
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(1)
   })
 })
 
@@ -754,6 +850,22 @@ describe('cancelItem', () => {
   })
 })
 
+describe('skipItem', () => {
+  it('hides the queue row for the same day and restores next day', async () => {
+    const { store } = setup(NOW, [makeItem('skip-item', NOW)])
+    await store.getDashboard(NOW)
+    expect((await store.getDashboard(NOW)).queue.map((row) => row.itemId)).toContain('skip-item')
+
+    await store.skipItem('skip-item', NOW)
+
+    const sameDay = await store.getDashboard(new Date(NOW.getTime() + 60_000))
+    expect(sameDay.queue.map((row) => row.itemId)).not.toContain('skip-item')
+
+    const nextDay = await store.getDashboard(new Date(NOW.getTime() + 86_400_000))
+    expect(nextDay.queue.map((row) => row.itemId)).toContain('skip-item')
+  })
+})
+
 describe('optimistic lock', () => {
   it('retries revision conflicts and persists exactly once', async () => {
     const backend = conflictingBackend(2)
@@ -762,6 +874,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     const dashboard = await store.getDashboard(NOW)
@@ -778,6 +894,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     await expect(store.getDashboard(NOW)).rejects.toMatchObject({ code: 'CLOUD_REVISION_CONFLICT' })
@@ -791,6 +911,10 @@ describe('optimistic lock', () => {
       readState: backend.readState,
       writeState: backend.writeState,
       readVitality: async () => vitality,
+      readShopStatus: async () => ({
+        payload: { items: (vitality.vitality || []).map((item) => ({ itemId: item.itemId })) },
+        lines: { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 },
+      }),
     })
 
     await store.getDashboard(NOW)
@@ -853,7 +977,7 @@ describe('additional boundary cases', () => {
     })
   })
 
-  it('rejects repost when lineage already reached two rounds', async () => {
+  it('records a third repost and marks it over limit', async () => {
     const initial = {
       pool: {
         'old-id': {
@@ -868,10 +992,18 @@ describe('additional boundary cases', () => {
       logs: [],
       nextLogId: 1,
     }
-    const { store } = setup(NOW, [], { initial })
+    const { store, backend } = setup(NOW, [], { initial })
 
-    await expect(store.confirmRepost('old-id', 'new-id', NOW)).rejects.toMatchObject({
-      code: 'ROUND_LIMIT',
-    })
+    const result = await store.confirmRepost('old-id', 'new-id', NOW)
+
+    expect(result.republishRound).toBe(3)
+    expect(result.overLimit).toBe(true)
+    expect(result.status).toBe('ARCHIVED')
+    const repostLog = logs(backend).find((entry) => entry.action === 'REPOST')
+    expect(repostLog.data.overLimit).toBe(true)
+
+    const dashboard = await store.getDashboard(NOW)
+    expect(dashboard.queue.some((row) => row.itemId === 'new-id')).toBe(false)
+    expect(dashboard.archived.some((row) => row.itemId === 'new-id' && row.overLimit)).toBe(true)
   })
 })

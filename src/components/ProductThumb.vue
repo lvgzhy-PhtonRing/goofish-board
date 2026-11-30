@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { MAX_ITEM_CHARS, rememberThumb } from '../services/thumbCache.js'
 
 const props = defineProps({
   itemId: { type: String, default: '' },
@@ -7,9 +8,6 @@ const props = defineProps({
   base: { type: String, default: '' },
   size: { type: Number, default: 28 },
 })
-
-const MAX_CACHE_BYTES = 200 * 1024
-const MAX_CACHE_KEYS = 3000
 
 // stage: 0 = 云端缩略图，1 = 闲鱼原链接，2 = 占位
 const stage = ref(0)
@@ -34,6 +32,16 @@ function readLocal() {
 
 watch(cacheKey, readLocal, { immediate: true })
 
+function thumbUrl(url) {
+  const text = String(url || '')
+  if (!text || text.startsWith('data:') || !/^https?:\/\//i.test(text)) return text
+  // 阿里 CDN 支持追加缩放后缀；已是缩放图或非 jpg/png/webp 时保持原样
+  if (!/img\.alicdn\.com/i.test(text)) return text
+  if (/_\d+x\d+\.(jpe?g|png|webp)$/i.test(text)) return text
+  if (!/\.(jpe?g|png|webp)(\?.*)?$/i.test(text)) return text
+  return `${text}_160x160.jpg`
+}
+
 const cloudThumb = computed(() =>
   props.itemId && props.base
     ? `${props.base}/storage/v1/object/public/goofish-images/thumbs/${props.itemId}.webp`
@@ -43,7 +51,7 @@ const cloudThumb = computed(() =>
 const src = computed(() => {
   if (localData.value) return localData.value
   if (stage.value === 0 && cloudThumb.value) return cloudThumb.value
-  if (stage.value <= 1 && props.picUrl) return props.picUrl
+  if (stage.value <= 1 && props.picUrl) return thumbUrl(props.picUrl)
   return ''
 })
 
@@ -54,37 +62,20 @@ function onError() {
   if (stage.value < 2) stage.value += 1
 }
 
-function trimCache() {
-  try {
-    const keys = []
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i)
-      if (key && key.startsWith('gf_thumb_')) keys.push(key)
-    }
-    if (keys.length <= MAX_CACHE_KEYS) return
-    for (const key of keys.slice(0, keys.length - MAX_CACHE_KEYS + 200)) {
-      localStorage.removeItem(key)
-    }
-  } catch {
-    // 忽略
-  }
-}
-
 async function cacheImage(url) {
   try {
     const resp = await fetch(url)
     if (!resp.ok) return
     const blob = await resp.blob()
-    if (!blob.size || blob.size > MAX_CACHE_BYTES) return
+    if (!blob.size || blob.size > MAX_ITEM_CHARS) return
     const dataUrl = await new Promise((resolve) => {
       const reader = new FileReader()
       reader.onload = () => resolve(reader.result)
       reader.onerror = () => resolve('')
       reader.readAsDataURL(blob)
     })
-    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
-      trimCache()
-      localStorage.setItem(cacheKey.value, dataUrl)
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:') && dataUrl.length <= MAX_ITEM_CHARS) {
+      rememberThumb(cacheKey.value, dataUrl)
     }
   } catch {
     // 本地存储已满或网络不可用：静默忽略，下次仍走云端

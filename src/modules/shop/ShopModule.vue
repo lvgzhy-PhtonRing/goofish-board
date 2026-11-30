@@ -13,6 +13,7 @@ const records = ref([])
 const loading = ref(true)
 const error = ref('')
 const rangeKey = ref('range1')
+const prevLabel = computed(() => (rangeKey.value === 'range1' ? '前1日' : '上一周期'))
 
 const latest = computed(() => records.value[0] || null)
 const payload = computed(() => latest.value?.payload || null)
@@ -164,7 +165,7 @@ onMounted(load)
           <p class="text-[11px] font-bold uppercase tracking-wider text-gray-500">{{ card.label }}</p>
           <p class="mt-2 text-2xl font-black tabular-nums text-gray-900">{{ formatValue(card.record) }}</p>
           <p class="mt-1 text-[11px] text-gray-400">
-            前1日 {{ formatPrev(card.record) }}
+            {{ prevLabel }} {{ formatPrev(card.record) }}
             <span class="ml-1 font-semibold" :class="deltaTone(card.record)">{{ formatDelta(card.record) }}</span>
           </p>
         </div>
@@ -175,10 +176,17 @@ onMounted(load)
           <p class="text-[11px] font-bold uppercase tracking-wider text-gray-500">{{ card.label }}</p>
           <p class="mt-2 text-2xl font-black tabular-nums text-gray-900">{{ formatValue(card.record) }}</p>
           <p class="mt-1 text-[11px] text-gray-400">
-            前1日 {{ formatPrev(card.record) }}
+            {{ prevLabel }} {{ formatPrev(card.record) }}
             <span class="ml-1 font-semibold" :class="deltaTone(card.record)">{{ formatDelta(card.record) }}</span>
           </p>
         </div>
+      </section>
+
+      <section
+        v-if="rangeKey === 'range7'"
+        class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-500"
+      >
+        <i class="fa-solid fa-circle-info mr-1" />转化漏斗与来源/时间/地域分布仅「近 1 天」提供，切换到「近 1 天」查看。
       </section>
 
       <section v-if="rangeKey === 'range1' && Object.keys(funnel).length" class="apple-card">

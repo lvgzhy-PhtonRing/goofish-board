@@ -10,6 +10,7 @@ import {
   parseDateTime,
   parseVitalityCache,
 } from './republish.js'
+import { computeCtrLines } from './ctrThreshold.js'
 import { withRetry } from '../services/supabaseClient.js'
 
 const QUEUE_STATUSES = new Set(['RETESTING', 'QUEUING'])
@@ -28,29 +29,42 @@ function normalizeState(payload) {
   }
 }
 
-function quotaCounts(state, now) {
-  const day = formatLocalDay(now)
-  const count = (action) =>
-    state.logs.filter((log) => log.action === action && String(log.createdAt || '').slice(0, 10) === day).length
-  return [count('NEW_LISTING'), count('REPOST')]
-}
-
-function assertQuotaAvailable(newListings, reposts) {
-  if (newListings + reposts >= 3 || reposts >= 2) {
-    throw new RepublishError('DAILY_LIMIT', '今日发排配额已达安全上限，建议明日再操作。')
+export function createRepublishStore({ readState, writeState, readVitality, readShopStatus }) {
+  const UNAVAILABLE_LINES = {
+    available: false,
+    reason: 'STATUS_UNAVAILABLE',
+    sampleSize: 0,
+    low: null,
+    veryLow: null,
   }
-}
 
-function quotaView(newListings, reposts) {
-  return {
-    new_listings_today: newListings,
-    reposts_today: reposts,
-    remaining_suggested: Math.max(0, 3 - newListings - reposts),
-    locked: newListings + reposts >= 3 || reposts >= 2,
+  async function resolveLines(cache) {
+    if (!cache.available || typeof readShopStatus !== 'function') {
+      return { ...UNAVAILABLE_LINES }
+    }
+    let status = null
+    try {
+      status = await readShopStatus()
+    } catch {
+      status = null
+    }
+    // 允许调用方直接给出阈值（测试/外部计算），生产接口不返回该字段
+    if (status?.lines && typeof status.lines === 'object') {
+      return { ...UNAVAILABLE_LINES, ...status.lines }
+    }
+    const items = (status?.payload?.items || []).filter((item) => item && item.itemId)
+    if (!status || !items.length) {
+      return { ...UNAVAILABLE_LINES, reason: items.length ? 'STATUS_UNAVAILABLE' : 'EMPTY_SNAPSHOT' }
+    }
+    const onSaleIds = new Set(items.map((item) => String(item.itemId)))
+    const lines = computeCtrLines(cache.items, onSaleIds)
+    const captured = status.captured_at ? new Date(status.captured_at) : null
+    lines.stale = captured && Number.isFinite(captured.getTime())
+      ? Date.now() - captured.getTime() > 36 * 3_600_000
+      : false
+    return lines
   }
-}
 
-export function createRepublishStore({ readState, writeState, readVitality }) {
   function log(state, { itemId, relatedItemId = null, title = '', repostRound = 0, action, now, remark = '', data = null }) {
     state.logs.push({
       logId: state.nextLogId++,
@@ -65,7 +79,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  function updateRow(state, item, { status, lineageId, repostRound, now, inPoolAt, protectionReason }) {
+  function updateRow(state, item, { status, lineageId, repostRound, now, inPoolAt, protectionReason, overLimit }) {
     const prev = state.pool[item.itemId] || {}
     const next = {
       itemId: item.itemId,
@@ -93,6 +107,8 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       optimizationBaselineCtr: prev.optimizationBaselineCtr ?? null,
       lastDiagnosis: item.advice ?? prev.lastDiagnosis ?? '',
       protectionReason: protectionReason !== undefined ? protectionReason : prev.protectionReason ?? null,
+      overLimit: overLimit !== undefined ? Boolean(overLimit) : Boolean(prev.overLimit),
+      skippedDay: prev.skippedDay ?? null,
       dataUpdatedAt: formatIso(now),
       picUrl: item.picUrl ?? prev.picUrl ?? '',
     }
@@ -105,7 +121,8 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     return next
   }
 
-  function syncCandidates(state, diagnosed, now) {
+  function syncCandidates(state, diagnosed, now, lines = null) {
+    const low = lines?.available ? lines.low : null
     // 与 Python 一致：状态判断基于进入时的池快照，_updateRow 改动不回流到判断
     const snapshot = Object.fromEntries(
       Object.entries(state.pool).map(([itemId, row]) => [itemId, { ...row }]),
@@ -235,7 +252,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         const elapsed = started ? now.getTime() - started.getTime() : 0
         if (elapsed >= 72 * 3_600_000) {
           const latest = { ...item }
-          if (latest.ctr7d >= 1.5) {
+          if (low !== null && latest.ctr7d >= low) {
             updateRow(state, latest, {
               status: 'PROTECTED',
               lineageId: row.lineageId,
@@ -250,11 +267,11 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
               repostRound: row.republishRound,
               action: 'RETEST_PASS',
               now,
-              remark: '优化满 72 小时后点击率已回升至 1.5% 或以上',
+              remark: `优化满 72 小时后点击率已回升至偏低线 ${low?.toFixed(2) ?? '—'}% 或以上`,
             })
           } else {
             latest.priority = 'P2'
-            latest.advice = '【P2 | 复测失败】优化满 3 天后点击率仍低于 1.5%，可进入重发队列。'
+            latest.advice = `【P2 | 复测失败】优化满 3 天后点击率仍低于偏低线 ${low?.toFixed(2) ?? '—'}%，可进入重发队列。`
             updateRow(state, latest, {
               status: 'QUEUING',
               lineageId: row.lineageId,
@@ -269,7 +286,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
               repostRound: row.republishRound,
               action: 'RETEST_FAIL',
               now,
-              remark: '优化满 72 小时后点击率仍低于 1.5%',
+              remark: `优化满 72 小时后点击率仍低于偏低线 ${low?.toFixed(2) ?? '—'}%`,
               data: { ctr7d: latest.ctr7d, baselineCtr: row.optimizationBaselineCtr },
             })
           }
@@ -363,7 +380,8 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     return waitlist
   }
 
-  function buildDashboard(state, diagnosed, waitlist, cache, now) {
+  function buildDashboard(state, diagnosed, waitlist, cache, now, lines = null) {
+    const low = lines?.available ? lines.low : null
     const stored = Object.values(state.pool)
     const bucket = (status) => stored.filter((row) => row.status === status).map((row) => apiRow(row))
 
@@ -382,11 +400,12 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       : []
 
     const recoveredIds = new Set(
-      diagnosed.observed.filter((row) => now.getDay() === 0 && row.ctr7d >= 1.5).map((row) => row.itemId),
+      diagnosed.observed.filter((row) => now.getDay() === 0 && low !== null && row.ctr7d >= low).map((row) => row.itemId),
     )
 
+    const today = formatLocalDay(now)
     const queue = stored
-      .filter((row) => row.status === 'QUEUING')
+      .filter((row) => row.status === 'QUEUING' && row.skippedDay !== today)
       .map((row) => apiRow(row, { recovered: recoveredIds.has(row.itemId) }))
     // 排队展示顺序按重发更新指数（权重）降序；成员仍由分层规则决定
     queue.sort((a, b) => {
@@ -411,7 +430,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         protectedMap.set(key, {
           ...row,
           protectionReason: 'HEALTHY',
-          advice: '点击率健康（曝光充足且 CTR ≥1.5%）：建议改价格/详情，不做重发。',
+          advice: `点击率健康（曝光充足且不低于偏低线 ${low?.toFixed(2) ?? '—'}%）：建议改价格/详情，不做重发。`,
         })
       }
     }
@@ -421,11 +440,13 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     }
     const protectedList = [...protectedMap.values()]
 
-    const [newListings, reposts] = quotaCounts(state, now)
     const retesting = stored
       .filter((row) => row.status === 'RETESTING')
       .map((row) => apiRow(row, { recovered: recoveredIds.has(row.itemId) }))
     const offlined = bucket('OFFLINED')
+    const archived = stored
+      .filter((row) => row.status === 'ARCHIVED')
+      .map((row) => apiRow(row))
 
     const picById = {}
     if (cache.available) {
@@ -448,14 +469,16 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         fetched_at: cache.fetchedAt ?? null,
         age_hours: cache.ageHours ?? null,
       },
-      quota: quotaView(newListings, reposts),
       healthy_count: (diagnosed.healthy || []).length,
+      unjudged: (diagnosed.unjudged || []).map((row) => apiRow(row)),
+      ctr_lines: lines,
       pool_statuses: Object.fromEntries(stored.map((row) => [row.itemId, row.status])),
       top_action_queue: queue.slice(0, 4),
       queue,
       retesting,
       optimization_candidates: optimizationCandidates,
       offlined,
+      archived,
       protected: protectedList,
       capacity_waitlist: waitlist,
     }
@@ -476,22 +499,24 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
 
   async function getDashboard(now = new Date()) {
     const cache = parseVitalityCache(await readVitality(), now)
+    const lines = await resolveLines(cache)
     if (!cache.available) {
       const { payload } = await readState()
-      return buildDashboard(normalizeState(payload), emptyDiagnosis(), [], cache, now)
+      return buildDashboard(normalizeState(payload), emptyDiagnosis(), [], cache, now, lines)
     }
     const { state, diagnosed, waitlist } = await mutate(async (draft) => {
       const roundById = {}
       for (const row of Object.values(draft.pool)) roundById[row.itemId] = row.republishRound || 0
-      const diagnosis = diagnoseItems(cache.items, now, roundById)
-      const waiting = syncCandidates(draft, diagnosis, now)
+      const diagnosis = diagnoseItems(cache.items, now, roundById, lines)
+      const waiting = syncCandidates(draft, diagnosis, now, lines)
       return { state: draft, diagnosed: diagnosis, waitlist: waiting }
     }, { skipWriteIfUnchanged: true })
-    return buildDashboard(state, diagnosed, waitlist, cache, now)
+    return buildDashboard(state, diagnosed, waitlist, cache, now, lines)
   }
 
   async function startOptimization(itemId, now = new Date()) {
     const cache = parseVitalityCache(await readVitality(), now)
+    const lines = await resolveLines(cache)
     if (!cache.available) {
       throw new RepublishError('DATA_UNAVAILABLE', '需要新鲜、完整的近 7 天商品活力数据才能开始复测。')
     }
@@ -502,12 +527,12 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       }
       const roundById = {}
       for (const row of Object.values(state.pool)) roundById[row.itemId] = row.republishRound || 0
-      const diagnosed = diagnoseItems(cache.items, now, roundById)
+      const diagnosed = diagnoseItems(cache.items, now, roundById, lines)
       const item = diagnosed.retest_eligible.find((row) => row.itemId === itemId)
       if (!item) {
         throw new RepublishError(
           'NOT_ELIGIBLE',
-          '仅 7 至不足 14 天、点击率为 0.8% 至不足 1.5% 且无否决项的商品可开始复测。',
+          `仅 7 至不足 14 天、点击率为 ${lines?.veryLow?.toFixed(2) ?? '—'}% 至不足 ${lines?.low?.toFixed(2) ?? '—'}% 且无否决项的商品可开始复测。`,
         )
       }
       const active = Object.values(state.pool).filter((row) => QUEUE_STATUSES.has(row.status)).length
@@ -557,26 +582,19 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  async function recordNewListing(now = new Date()) {
-    return mutate(async (state) => {
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
-      log(state, { itemId: null, action: 'NEW_LISTING', now, remark: '用户确认记录一件真实上新' })
-      const [afterNew, afterReposts] = quotaCounts(state, now)
-      return quotaView(afterNew, afterReposts)
-    })
-  }
-
   async function confirmNewListing(itemId, extra = {}, now = new Date()) {
     const id = String(itemId || '').trim()
     if (!id) throw new RepublishError('ITEM_ID_MISSING', '缺少商品 ID，无法确认上新。')
     return mutate(async (state) => {
-      const already = state.logs.some(
+      // W0-6：已记录过上新，或该 ID 已被记录为某次重发的新商品 → 直接返回现状，不改任何数据
+      const alreadyNew = state.logs.some(
         (entry) => entry.action === 'NEW_LISTING' && String(entry.itemId) === id,
       )
-      if (!already) {
-        const [newListings, reposts] = quotaCounts(state, now)
-        assertQuotaAvailable(newListings, reposts)
+      const alreadyRepostedTo = state.logs.some(
+        (entry) => entry.action === 'REPOST' && String(entry.relatedItemId) === id,
+      )
+      if (alreadyNew || alreadyRepostedTo) {
+        return apiRow(state.pool[id] || { itemId: id })
       }
       const old = state.pool[id]
       const lineageId = old?.lineageId || id
@@ -607,57 +625,135 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         inPoolAt: old?.inPoolAt ?? null,
         protectionReason: 'WAITING_NEW_LISTING_DATA',
       })
-      if (!already) {
-        log(state, {
-          itemId: id,
-          title: item.title,
-          repostRound,
-          action: 'NEW_LISTING',
-          now,
-          remark: 'CDP 新增确认：真实上新',
-        })
-      }
+      log(state, {
+        itemId: id,
+        title: item.title,
+        repostRound,
+        action: 'NEW_LISTING',
+        now,
+        remark: 'CDP 新增确认：真实上新',
+      })
       return apiRow(state.pool[id])
     })
   }
 
-  async function confirmCdpRepost(newItemId, oldItemId, extra = {}, now = new Date()) {
-    const nextId = String(newItemId || '').trim()
+  /**
+   * 记录一次重发（照实记录，不因 24 小时 / 新 ID 已抓到 / 轮次超限而拒绝）。
+   * confirmCdpRepost 与 confirmRepost 都走这里。
+   */
+  async function recordRepost(oldItemId, newItemId, options = {}, now = new Date()) {
     const prevId = String(oldItemId || '').trim()
-    if (!nextId || !prevId || nextId === prevId) {
-      throw new RepublishError('ITEM_ID_INVALID', '请选择不同的新旧商品 ID。')
+    const nextId = String(newItemId || '').trim()
+    if (!prevId || !nextId) {
+      throw new RepublishError('ITEM_ID_INVALID', '请选择新旧商品 ID。')
     }
+    if (prevId === nextId) {
+      throw new RepublishError('ITEM_ID_INVALID', '旧商品与新商品 ID 不能相同。')
+    }
+    if (nextId.length > 64) {
+      throw new RepublishError('INVALID_NEW_ITEM_ID', '新商品 ID 过长。')
+    }
+
+    const extra = options.extra || {}
+    const confirmMerge = Boolean(options.confirmMerge)
+    const occurred = options.occurredAt ? parseDateTime(options.occurredAt) || now : now
+    const cache = parseVitalityCache(await readVitality(), now)
+
     return mutate(async (state) => {
-      const already = state.logs.some(
+      // 同一对（旧、新）已记录 → 不新增（W0-6）
+      const existing = state.logs.find(
         (entry) =>
           entry.action === 'REPOST' &&
+          !entry.data?.revoked &&
           String(entry.itemId) === prevId &&
           String(entry.relatedItemId) === nextId,
       )
-      if (!already) {
-        const [newListings, reposts] = quotaCounts(state, now)
-        assertQuotaAvailable(newListings, reposts)
+      if (existing) {
+        return apiRow(state.pool[nextId] || { itemId: nextId })
       }
+
       const old = state.pool[prevId]
       const lineageId = old?.lineageId || prevId
-      const newRound = (old?.republishRound || 0) + 1
-      if (newRound > 2) {
-        throw new RepublishError('ROUND_LIMIT', '该商品谱系已达到两轮重发上限。')
+
+      // 旧商品已关联到其他新 ID → 拒绝
+      if (old && old.status === 'REPOSTED') {
+        const other = state.logs.find(
+          (entry) =>
+            entry.action === 'REPOST' &&
+            !entry.data?.revoked &&
+            String(entry.itemId) === prevId &&
+            String(entry.relatedItemId) !== nextId,
+        )
+        if (other) {
+          throw new RepublishError(
+            'ALREADY_REPOSTED',
+            `旧商品已重发到 ${other.relatedItemId}，不能再关联其他新商品。`,
+          )
+        }
       }
+
+      // 新 ID 已在池中
+      const nextRow = state.pool[nextId]
+      if (nextRow && nextRow.lineageId !== lineageId) {
+        const independent =
+          nextRow.lineageId === nextId &&
+          (nextRow.republishRound || 0) === 0 &&
+          ['QUEUING', 'PROTECTED', 'RETESTING'].includes(nextRow.status)
+        if (independent && !confirmMerge) {
+          throw new RepublishError(
+            'NEEDS_MERGE_CONFIRM',
+            '新商品已作为独立上新记录存在，确认并入旧商品血缘吗？',
+          )
+        }
+        if (independent && confirmMerge) {
+          // 原“上新”日志保留并标注已改为重发
+          const newListingLog = state.logs.find(
+            (entry) => entry.action === 'NEW_LISTING' && String(entry.itemId) === nextId,
+          )
+          if (newListingLog) {
+            newListingLog.remark = `${newListingLog.remark || ''}（已改为重发）`
+            newListingLog.data = { ...(newListingLog.data || {}), changedToRepost: true }
+          }
+        } else if (!independent) {
+          throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于其他重发记录中。')
+        }
+      }
+
+      // 新商品信息：活力缓存 → extra → 旧记录
+      const cached = cache.available
+        ? cache.items.find((item) => String(item?.itemId || '').trim() === nextId)
+        : null
+      const title = cached?.title ?? extra.title ?? old?.title ?? ''
+      const price = cached?.price ?? extra.price ?? old?.price ?? ''
+      const picUrl = cached?.picUrl ?? extra.picUrl ?? old?.picUrl ?? ''
+      const createTime = cached?.createTime ?? extra.createTime ?? null
+
+      const beforeOld = old ? { ...old } : null
+      const beforeNew = nextRow ? { ...nextRow } : null
+
+      const newRound = (old?.republishRound || 0) + 1
+      const overLimit = newRound > 2
+      const noOfflineRecord = !old || old.status !== 'OFFLINED'
+      const offlined = old?.offlinedAt ? parseDateTime(old.offlinedAt) : null
+      const cooldownActive = Boolean(
+        offlined && occurred.getTime() - offlined.getTime() < 24 * 3_600_000,
+      )
+
+      // 旧商品 → REPOSTED
       if (old) {
         old.status = 'REPOSTED'
         old.republishRound = newRound
         old.protectionReason = null
-        old.dataUpdatedAt = formatIso(now)
+        old.dataUpdatedAt = formatIso(occurred)
       } else {
         state.pool[prevId] = {
           itemId: prevId,
           lineageId,
-          title: extra.matchedTitle || '',
-          price: extra.matchedPrice || '',
+          title: extra.matchedTitle ?? '',
+          price: extra.matchedPrice ?? '',
           stock: '',
           sales: '',
-          createTime: extra.matchedCreateTime || null,
+          createTime: extra.matchedCreateTime ?? null,
           listingAgeDays: null,
           priorityLevel: null,
           queueKind: null,
@@ -674,19 +770,22 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
           optimizationBaselineCtr: null,
           lastDiagnosis: '',
           protectionReason: null,
-          dataUpdatedAt: formatIso(now),
+          overLimit: false,
+          dataUpdatedAt: formatIso(occurred),
           picUrl: '',
         }
       }
+
+      // 新商品
       const newStatus = newRound >= 2 ? 'ARCHIVED' : 'PROTECTED'
       const newReason = newRound >= 2 ? 'ROUND_LIMIT' : 'WAITING_NEW_LISTING_DATA'
       const item = {
         itemId: nextId,
-        title: extra.title ?? '',
-        price: extra.price ?? '',
+        title,
+        price,
         stock: '',
         sales: '',
-        createTime: extra.createTime ?? null,
+        createTime,
         listingAgeDays: 0,
         exposure7d: 0,
         views7d: 0,
@@ -695,40 +794,51 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         orderCount: 0,
         queueKind: null,
         priority: null,
-        advice: 'CDP 新增确认：重发，等待新商品数据',
-        picUrl: extra.picUrl ?? '',
+        advice: '重发记录：已记录新版上架，等待新商品数据',
+        picUrl,
       }
       updateRow(state, item, {
         status: newStatus,
         lineageId,
         repostRound: newRound,
-        now,
+        now: occurred,
         inPoolAt: null,
         protectionReason: newReason,
+        overLimit,
       })
-      if (!already) {
+
+      log(state, {
+        itemId: prevId,
+        relatedItemId: nextId,
+        title,
+        repostRound: newRound,
+        action: 'REPOST',
+        now: occurred,
+        remark: overLimit ? '重发照实记录（超过两轮，标为超限）' : '重发照实记录',
+        data: {
+          ...(overLimit ? { overLimit: true } : {}),
+          ...(noOfflineRecord ? { offlineUnknown: true } : {}),
+          ...(cooldownActive ? { cooldownActive: true } : {}),
+          before: { old: beforeOld, new: beforeNew },
+        },
+      })
+      if (newRound >= 2) {
         log(state, {
-          itemId: prevId,
-          relatedItemId: nextId,
-          title: item.title || old?.title || '',
+          itemId: nextId,
+          title,
           repostRound: newRound,
-          action: 'REPOST',
-          now,
-          remark: 'CDP 新增确认：重发',
+          action: 'ARCHIVE',
+          now: occurred,
+          remark: overLimit ? '重发轮次超过两轮，标为超限' : 'lineage 已达到两轮重发上限',
+          data: overLimit ? { overLimit: true } : {},
         })
-        if (newRound >= 2) {
-          log(state, {
-            itemId: nextId,
-            title: item.title,
-            repostRound: newRound,
-            action: 'ARCHIVE',
-            now,
-            remark: 'lineage 已达到两轮重发上限',
-          })
-        }
       }
       return apiRow(state.pool[nextId])
     })
+  }
+
+  async function confirmCdpRepost(newItemId, oldItemId, extra = {}, now = new Date(), options = {}) {
+    return recordRepost(oldItemId, newItemId, { extra, ...options }, now)
   }
 
   async function confirmOffline(itemId, { offlineConfirmed, materialsPrepared } = {}, now = new Date()) {
@@ -736,16 +846,15 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       throw new RepublishError('CHECKLIST_REQUIRED', '请先确认已在闲鱼下架且新版首图/标题已准备。')
     }
     const cache = parseVitalityCache(await readVitality(), now)
+    const lines = await resolveLines(cache)
     if (!cache.available) {
       throw new RepublishError('DATA_UNAVAILABLE', '需要新鲜、完整的近 7 天数据才能开始下架静置。')
     }
-    const diagnosed = diagnoseItems(cache.items, now)
+    const diagnosed = diagnoseItems(cache.items, now, {}, lines)
     const candidate = diagnosed.candidates.find((row) => row.itemId === itemId)
     const retestCandidate = diagnosed.retest_eligible.find((row) => row.itemId === itemId)
 
     return mutate(async (state) => {
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
       const row = state.pool[itemId]
       if (!row || row.status !== 'QUEUING') {
         throw new RepublishError('INVALID_STATE', '该商品不在排队状态，不能确认下架静置。')
@@ -869,89 +978,18 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
     })
   }
 
-  async function confirmRepost(itemId, newItemId, now = new Date()) {
-    const nextId = String(newItemId || '').trim()
-    if (!nextId || nextId.length > 64 || nextId === itemId) {
-      throw new RepublishError('INVALID_NEW_ITEM_ID', '请输入不同于旧商品且有效的新商品 ID。')
-    }
-    const cache = parseVitalityCache(await readVitality(), now)
-    return mutate(async (state) => {
-      const old = state.pool[itemId]
-      if (!old || old.status !== 'OFFLINED') {
-        throw new RepublishError('INVALID_STATE', '该商品未处于下架静置状态。')
-      }
-      const offlinedAt = parseDateTime(old.offlinedAt)
-      if (!offlinedAt) {
-        throw new RepublishError('OFFLINE_TIME_INVALID', '缺少有效的下架时间，不能确认重发。')
-      }
-      if (now.getTime() - offlinedAt.getTime() < 24 * 3_600_000) {
-        throw new RepublishError('COOLDOWN_ACTIVE', '下架静置未满 24 小时，暂不能确认重发。')
-      }
-      const [newListings, reposts] = quotaCounts(state, now)
-      assertQuotaAvailable(newListings, reposts)
-      if (state.pool[nextId]) {
-        throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于重发履历中。')
-      }
-      if (cache.available && cache.items.some((item) => String(item?.itemId || '').trim() === nextId)) {
-        throw new RepublishError('ITEM_ID_EXISTS', '新商品 ID 已存在于当前活力数据中。')
-      }
+  async function confirmRepost(itemId, newItemId, now = new Date(), options = {}) {
+    return recordRepost(itemId, newItemId, options, now)
+  }
 
-      const newRound = (old.republishRound || 0) + 1
-      if (newRound > 2) {
-        throw new RepublishError('ROUND_LIMIT', '该商品 lineage 已达到两轮重发上限。')
-      }
-      const lineageId = old.lineageId
-      const newStatus = newRound >= 2 ? 'ARCHIVED' : 'PROTECTED'
-      const newReason = newRound >= 2 ? 'ROUND_LIMIT' : 'WAITING_NEW_LISTING_DATA'
-      old.status = 'REPOSTED'
-      old.republishRound = newRound
-      old.dataUpdatedAt = formatIso(now)
-      state.pool[nextId] = {
-        itemId: nextId,
-        lineageId,
-        title: old.title,
-        price: old.price,
-        stock: old.stock,
-        sales: old.sales,
-        createTime: null,
-        listingAgeDays: 0,
-        priorityLevel: null,
-        exposure7d: 0,
-        views7d: 0,
-        ctr7d: 0,
-        inquiryCount: 0,
-        orderCount: 0,
-        inPoolAt: null,
-        status: newStatus,
-        republishRound: newRound,
-        offlinedAt: null,
-        optimizationStartedAt: null,
-        optimizationBaselineCtr: null,
-        lastDiagnosis: '',
-        protectionReason: newReason,
-        dataUpdatedAt: formatIso(now),
-        picUrl: old.picUrl || '',
-      }
-      log(state, {
-        itemId,
-        relatedItemId: nextId,
-        title: old.title,
-        repostRound: newRound,
-        action: 'REPOST',
-        now,
-        remark: '用户确认新版已在闲鱼上架',
-      })
-      if (newRound >= 2) {
-        log(state, {
-          itemId: nextId,
-          title: old.title,
-          repostRound: newRound,
-          action: 'ARCHIVE',
-          now,
-          remark: 'lineage 已达到两轮重发上限',
-        })
-      }
-      return apiRow(state.pool[nextId])
+  async function skipItem(itemId, now = new Date()) {
+    const day = formatLocalDay(now)
+    return mutate(async (state) => {
+      const row = state.pool[itemId]
+      if (!row) throw new RepublishError('INVALID_STATE', '该商品不在看板中。')
+      row.skippedDay = day
+      row.dataUpdatedAt = formatIso(now)
+      return apiRow(row)
     })
   }
 
@@ -960,12 +998,13 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
       throw new RepublishError('REVIEW_DAY_ONLY', '数据回升复核只在星期日开放移出操作。')
     }
     const cache = parseVitalityCache(await readVitality(), now)
+    const lines = await resolveLines(cache)
     if (!cache.available) {
       throw new RepublishError('DATA_UNAVAILABLE', '需要新鲜、完整的近 7 天数据才能复核回升。')
     }
-    const observed = diagnoseItems(cache.items, now).observed.find((row) => row.itemId === itemId)
-    if (!observed || observed.ctr7d < 1.5) {
-      throw new RepublishError('NOT_RECOVERED', '当前没有有效数据证明点击率已回升至 1.5%。')
+    const observed = diagnoseItems(cache.items, now, {}, lines).observed.find((row) => row.itemId === itemId)
+    if (!observed || !lines.available || observed.ctr7d < lines.low) {
+      throw new RepublishError('NOT_RECOVERED', `当前没有有效数据证明点击率已回升至偏低线 ${lines?.low?.toFixed(2) ?? '—'}%。`)
     }
     return mutate(async (state) => {
       const row = state.pool[itemId]
@@ -981,7 +1020,7 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
         repostRound: row.republishRound,
         action: 'CANCEL',
         now,
-        remark: '星期日复核：近 7 天点击率已回升至 1.5% 或以上',
+        remark: `星期日复核：近 7 天点击率已回升至偏低线 ${lines?.low?.toFixed(2) ?? '—'}% 或以上`,
       })
       return apiRow(row)
     })
@@ -990,13 +1029,14 @@ export function createRepublishStore({ readState, writeState, readVitality }) {
   return {
     getDashboard,
     startOptimization,
-    recordNewListing,
     confirmNewListing,
+    recordRepost,
     confirmCdpRepost,
     confirmOffline,
     manualOffline,
     removeOffline,
     confirmRepost,
+    skipItem,
     cancelItem,
   }
 }

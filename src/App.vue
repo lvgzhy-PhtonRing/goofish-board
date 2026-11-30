@@ -1,11 +1,16 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, provide, ref } from 'vue'
 import AppSidebar from './components/AppSidebar.vue'
+import StatusBar from './components/StatusBar.vue'
+import ActionDialog from './components/ActionDialog.vue'
 import LoginPanel from './components/LoginPanel.vue'
 import VitalityModule from './modules/vitality/VitalityModule.vue'
 import RepublishModule from './modules/republish/RepublishModule.vue'
 import ArchiveModule from './modules/archive/ArchiveModule.vue'
 import ShopModule from './modules/shop/ShopModule.vue'
+import DataCenterModule from './modules/data/DataCenterModule.vue'
+import PromotionModule from './modules/promo/PromotionModule.vue'
+import AnalysisModule from './modules/analysis/AnalysisModule.vue'
 import {
   hasValidSession,
   isCloudConfigReady,
@@ -14,16 +19,41 @@ import {
   signIn,
   signOut,
 } from './services/supabaseClient.js'
+import { trimThumbCache } from './services/thumbCache.js'
+import { fetchPending } from './services/automationApi.js'
 
 const SESSION_KEY = 'goofish_session'
 
-const currentTab = ref('shop')
+const currentTab = ref('archive')
+const actionOpen = ref(false)
+const actionPreset = ref({})
+provide('selectTab', (tab) => {
+  currentTab.value = tab
+})
+provide('openAction', (preset = {}) => {
+  actionPreset.value = preset
+  actionOpen.value = true
+})
 const config = ref(null)
 const configError = ref('')
 const session = ref(null)
 const booting = ref(true)
 
 const loggedIn = computed(() => Boolean(session.value?.accessToken))
+const pendingCount = ref(0)
+
+async function refreshPendingCount() {
+  if (!loggedIn.value || !config.value) {
+    pendingCount.value = 0
+    return
+  }
+  try {
+    const rows = await fetchPending(config.value, session.value, onSession)
+    pendingCount.value = Array.isArray(rows) ? rows.length : 0
+  } catch {
+    pendingCount.value = 0
+  }
+}
 
 function loadSession() {
   try {
@@ -35,12 +65,17 @@ function loadSession() {
 
 function saveSession(next) {
   session.value = next
-  if (next) localStorage.setItem(SESSION_KEY, JSON.stringify(next))
-  else localStorage.removeItem(SESSION_KEY)
+  try {
+    if (next) localStorage.setItem(SESSION_KEY, JSON.stringify(next))
+    else localStorage.removeItem(SESSION_KEY)
+  } catch {
+    // W0-5：存储写满或被禁用时仍保留内存会话，不影响登录
+  }
 }
 
 async function boot() {
   booting.value = true
+  trimThumbCache()
   try {
     config.value = await readCloudConfig(import.meta.env.BASE_URL)
   } catch (error) {
@@ -58,11 +93,13 @@ async function boot() {
     }
   }
   booting.value = false
+  void refreshPendingCount()
 }
 
 async function handleLogin({ email, password }) {
   const next = await signIn(config.value, email, password)
   saveSession(next)
+  void refreshPendingCount()
 }
 
 async function handleLogout() {
@@ -78,7 +115,10 @@ function onSession(next) {
   saveSession(next)
 }
 
-onMounted(boot)
+onMounted(() => {
+  void boot()
+  setInterval(() => void refreshPendingCount(), 60_000)
+})
 </script>
 
 <template>
@@ -105,11 +145,27 @@ onMounted(boot)
     <template v-else>
       <AppSidebar
         :current-tab="currentTab"
+        :pending-count="pendingCount"
         :email="session?.user?.email || ''"
         @select="currentTab = $event"
         @logout="handleLogout"
       />
       <main class="flex-1 overflow-y-auto p-6">
+        <StatusBar
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+          @open-action="actionOpen = true"
+        />
+        <ActionDialog
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+          :open="actionOpen"
+          :preset="actionPreset"
+          @close="actionOpen = false"
+          @saved="actionOpen = false"
+        />
         <VitalityModule
           v-if="currentTab === 'vitality'"
           :config="config"
@@ -130,6 +186,24 @@ onMounted(boot)
         />
         <ShopModule
           v-else-if="currentTab === 'shop'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <PromotionModule
+          v-else-if="currentTab === 'promo'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <AnalysisModule
+          v-else-if="currentTab === 'analysis'"
+          :config="config"
+          :session="session"
+          :on-session="onSession"
+        />
+        <DataCenterModule
+          v-else-if="currentTab === 'data'"
           :config="config"
           :session="session"
           :on-session="onSession"

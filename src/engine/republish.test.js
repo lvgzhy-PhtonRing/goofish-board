@@ -98,11 +98,15 @@ describe('parseVitalityCache', () => {
 })
 
 describe('diagnoseItems', () => {
+  // 固定阈值夹具：等价于 20+ 件样本计算出的偏低线/很低线
+  const LINES = { available: true, reason: null, sampleSize: 24, low: 1.5, veryLow: 0.8 }
+
   it('applies vetoes, priority boundaries and score rules', () => {
     const items = [
       item('p1-day-7', { ageDays: 7, exposure: '100', views: '0' }),
       item('p1-day-13', { ageDays: 13, exposure: '100', views: '0' }),
       item('p1-threshold', { ageDays: 10, exposure: '1000', views: '8' }),
+      item('healthy-high-ctr', { ageDays: 10, exposure: '1000', views: '20' }),
       item('p2-day-14', { ageDays: 14, exposure: '100', views: '1' }),
       item('protected-pay', { ageDays: 10, exposure: '100', views: '0', payments: '1' }),
       item('protected-inquiry', { ageDays: 10, exposure: '100', views: '0', inquiry: '1' }),
@@ -114,14 +118,14 @@ describe('diagnoseItems', () => {
       item('zero-exposure', { ageDays: 10, exposure: '0', views: '0' }),
     ]
 
-    const result = diagnoseItems(items, NOW, { 'protected-round': 2 })
+    const result = diagnoseItems(items, NOW, { 'protected-round': 2 }, LINES)
 
     const priorities = Object.fromEntries(result.candidates.map((row) => [row.itemId, row.priority]))
     expect(priorities['p1-day-7']).toBe('P1')
     expect(priorities['p1-day-13']).toBe('P1')
-    // 1000 曝光 + 0.8% CTR 属于「点击健康」，不再进入重发候选
-    expect(priorities['p1-threshold']).toBeUndefined()
-    expect(result.healthy.map((row) => row.itemId)).toContain('p1-threshold')
+    // 0.8% CTR 低于偏低线 1.5% → 高曝光低点击；2% 才是健康
+    expect(priorities['p1-threshold']).toBeNull()
+    expect(result.healthy.map((row) => row.itemId)).toContain('healthy-high-ctr')
     expect(priorities['p2-day-14']).toBe('P2')
     // 新规则取消曝光<80拦截，低曝光商品也进入候选
     expect(priorities['protected-sample']).toBe('P1')
@@ -151,7 +155,7 @@ describe('diagnoseItems', () => {
   it('keeps records without itemId in data_incomplete without crashing', () => {
     const missing = { ...item('unused', { ageDays: 10, exposure: '500', views: '0' }) }
     delete missing.itemId
-    const result = diagnoseItems([missing], NOW)
+    const result = diagnoseItems([missing], NOW, {}, LINES)
     expect(result.data_incomplete[0].diagnosticKey).toBe('missing-id-0')
     expect(result.data_incomplete[0].itemId).toBe('')
     expect(result.data_incomplete[0].protectionReason).toBe('ITEM_ID_MISSING')
@@ -163,7 +167,7 @@ describe('diagnoseItems', () => {
       item('mid-exposure-mid-ctr', { ageDays: 15, exposure: '500', views: '5' }),
       item('high-ctr-no-conversion', { ageDays: 15, exposure: '2001', views: '101' }),
     ]
-    const result = diagnoseItems(items, NOW)
+    const result = diagnoseItems(items, NOW, {}, LINES)
     const candidates = Object.fromEntries(result.candidates.map((row) => [row.itemId, row]))
     expect(candidates['high-exposure-low-ctr'].advice).toContain('彻底重做首图+重构标题前置词')
     expect(candidates['mid-exposure-mid-ctr'].advice).toContain('微调首图+小幅降价')
@@ -194,6 +198,8 @@ describe('diagnoseItems', () => {
         }),
       ],
       NOW,
+      {},
+      LINES,
     )
     const rows = Object.fromEntries(result.candidates.map((row) => [row.itemId, row]))
 
@@ -205,11 +211,11 @@ describe('diagnoseItems', () => {
   })
 
   it('classifies queue layers by exposure and CTR', () => {
-    expect(classifyQueueKind(1500, 0.5)).toBe('high_exposure')
-    expect(classifyQueueKind(500, 1.0)).toBe('reborn')
-    expect(classifyQueueKind(50, 8.0)).toBe('activate')
-    expect(classifyQueueKind(500, 2.0)).toBe('healthy')
-    expect(classifyQueueKind(1500, 1.0)).toBe('healthy')
+    expect(classifyQueueKind(1500, 0.5, 1.5)).toBe('high_exposure')
+    expect(classifyQueueKind(500, 1.0, 1.5)).toBe('reborn')
+    expect(classifyQueueKind(50, 8.0, 1.5)).toBe('activate')
+    expect(classifyQueueKind(500, 2.0, 1.5)).toBe('healthy')
+    expect(classifyQueueKind(1500, 2.0, 1.5)).toBe('healthy')
   })
 
   it('exposes advice constants verbatim', () => {

@@ -54,7 +54,7 @@ export function formatIso(date) {
   )
 }
 
-/** 本地日期 YYYY-MM-DD（用于每日配额）。 */
+/** 本地日期 YYYY-MM-DD。 */
 export function formatLocalDay(date) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
@@ -153,7 +153,7 @@ export function diagnosticAdvice(input, ctrArg, priorityArg) {
   const ctr = Number(ctx.ctr) || 0
   const ageDays = ctx.ageDays === null || ctx.ageDays === undefined ? null : Number(ctx.ageDays)
   const keyword = keywordFromTitle(ctx.title)
-  const queueKind = ctx.queueKind || classifyQueueKind(exposure, ctr)
+  const queueKind = ctx.queueKind || null
   const exp = numberText(exposure)
   const browse = numberText(views)
   const c = percentText(ctr)
@@ -187,7 +187,7 @@ export function diagnosticAdvice(input, ctrArg, priorityArg) {
         `标题前置「${keyword}」，价格下调 3~5 元后重发。`,
       `【建议微调首图+小幅降价】${ageText}，${engage}。先改标题前置词为「${keyword}」，` +
         `再小幅降价，不必重做详情。`,
-      `【建议微调首图+小幅降价】${engage}，点击率低于 1.5%。把「${keyword}」放到标题前 12 字，` +
+      `【建议微调首图+小幅降价】${engage}，点击率低于本店偏低线。把「${keyword}」放到标题前 12 字，` +
         `首图换细节特写，价格降 3~5 元。`,
     ]
   } else if (queueKind === 'activate') {
@@ -273,6 +273,7 @@ export function emptyDiagnosis() {
     data_incomplete: [],
     observed: [],
     healthy: [],
+    unjudged: [],
   }
 }
 
@@ -283,11 +284,13 @@ export const QUEUE_LAYERS = {
   healthy: { label: '点击健康', order: 3, tone: 'bg-emerald-100 text-emerald-700' },
 }
 
-/** 按曝光与点击率分层：只有前 3 层进入重发候选，健康商品不重发。 */
-export function classifyQueueKind(exposure, ctrPct) {
-  if (exposure >= 1000 && ctrPct < 0.8) return 'high_exposure'
-  if (exposure >= 100 && exposure < 1000 && ctrPct < 1.5) return 'reborn'
+/** 按曝光与点击率分层：只有前 3 层进入重发候选，健康商品不重发。
+ * low 为按本店分布计算的偏低线；不可用（null）时返回 null，由调用方归入 unjudged。 */
+export function classifyQueueKind(exposure, ctrPct, low) {
   if (exposure < 100) return 'activate'
+  if (!Number.isFinite(low)) return null
+  if (exposure >= 1000 && ctrPct < low) return 'high_exposure'
+  if (exposure < 1000 && ctrPct < low) return 'reborn'
   return 'healthy'
 }
 
@@ -295,8 +298,11 @@ export function classifyQueueKind(exposure, ctrPct) {
  * 按本地规则把商品分为重发候选、3 天复测、保护项和数据不足项。
  * 规则优先级：完整指标 → 否决 → 指数/优先级；顺序不可颠倒。
  */
-export function diagnoseItems(items, now, roundById = {}) {
+export function diagnoseItems(items, now, roundById = {}, lines = null) {
   const result = emptyDiagnosis()
+  const linesAvailable = Boolean(lines?.available)
+  const low = linesAvailable ? lines.low : null
+  const veryLow = linesAvailable ? lines.veryLow : null
 
   items.forEach((item, index) => {
     const itemId = String(item?.itemId ?? '').trim()
@@ -367,12 +373,22 @@ export function diagnoseItems(items, now, roundById = {}) {
     result.observed.push(classified)
 
     // 曝光分层：健康商品不进重发候选，但仍可进入 3 天复测路径
-    const queueKind = classifyQueueKind(exposure, ctrPct)
+    const queueKind = classifyQueueKind(exposure, ctrPct, low)
+
+    // 阈值不可用：曝光 ≥100 且未被否决 → 只更新指标，不判断高低
+    if (queueKind === null) {
+      result.unjudged.push({
+        ...classified,
+        protectionReason: lines?.reason || 'STATUS_UNAVAILABLE',
+        advice: '点击率阈值暂不可用（在售清单缺失或样本不足），仅更新指标。',
+      })
+      return
+    }
 
     // 优先级仅作展示标签，排序一律按重发更新指数
     let priority = null
-    if (ageDays >= 7 && ageDays < 14 && ctrPct < 0.8) priority = 'P1'
-    else if (ageDays >= 14 && ctrPct < 1.5) priority = 'P2'
+    if (linesAvailable && ageDays >= 7 && ageDays < 14 && ctrPct < veryLow) priority = 'P1'
+    else if (linesAvailable && ageDays >= 14 && ctrPct < low) priority = 'P2'
 
     const candidateData = {
       ...classified,
@@ -396,8 +412,8 @@ export function diagnoseItems(items, now, roundById = {}) {
       result.candidates.push(candidateData)
     }
 
-    // 3 天原位复测：7–13 天、CTR 0.8%–1.5% 的子集
-    if (ageDays >= 7 && ageDays < 14 && ctrPct >= 0.8 && ctrPct < 1.5) {
+    // 3 天原位复测：7–13 天、CTR 介于很低线与偏低线之间
+    if (linesAvailable && ageDays >= 7 && ageDays < 14 && ctrPct >= veryLow && ctrPct < low) {
       result.retest_eligible.push({
         ...classified,
         advice: diagnosticAdvice({
@@ -455,6 +471,8 @@ export function apiRow(row, { recovered = false } = {}) {
     protectionReason: row.protectionReason,
     advice: row.lastDiagnosis || '',
     metricsMissing: ['WAITING_NEW_LISTING_DATA', 'METRICS_INCOMPLETE'].includes(row.protectionReason),
+    overLimit: Boolean(row.overLimit),
+    skippedDay: row.skippedDay || null,
     recovered,
     picUrl: row.picUrl || '',
   }

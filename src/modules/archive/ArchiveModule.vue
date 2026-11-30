@@ -3,6 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { fetchEvents } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { eventSourceMeta } from '../../services/dataSources.js'
+import { mergeEvents } from '../../services/eventMerge.js'
+import { createCloudStore } from '../../services/cloudState.js'
+import { createRepublishStore } from '../../engine/republishStore.js'
+import PendingPanel from '../republish/PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const props = defineProps({
@@ -11,11 +15,19 @@ const props = defineProps({
   onSession: { type: Function, default: null },
 })
 
+const cloud = createCloudStore({
+  config: props.config,
+  getSession: () => props.session,
+  onSession: props.onSession || undefined,
+})
+const store = createRepublishStore(cloud)
+
 const events = ref([])
 const itemMeta = ref({})
 const loading = ref(true)
 const error = ref('')
 const keyword = ref('')
+const typeFilter = ref('all')
 
 const TYPE_ORDER = [
   'discovered',
@@ -69,6 +81,7 @@ const enriched = computed(() => {
   const text = keyword.value.trim().toLowerCase()
   return events.value
     .filter((event) => {
+      if (typeFilter.value !== 'all' && event.type !== typeFilter.value) return false
       if (!text) return true
       const meta = itemMeta.value[event.item_id] || {}
       const title = String(event.data?.title || meta.title || '').toLowerCase()
@@ -114,7 +127,7 @@ const months = computed(() => {
   }
   return [...monthMap.entries()].map(([month, dayList]) => ({
     month,
-    label: `${Number(month.slice(5, 7))} 月`,
+    label: `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`,
     days: dayList,
   }))
 })
@@ -179,7 +192,7 @@ async function load() {
       fetchEvents(props.config, props.session, props.onSession || undefined),
       loadRow(props.config, 'goofish_vitality', props.session, { onSession: props.onSession || undefined }),
     ])
-    events.value = eventRows || []
+    events.value = mergeEvents(eventRows || [])
     const meta = {}
     for (const entry of vitality?.payload?.vitality || []) {
       if (!entry?.itemId) continue
@@ -202,6 +215,14 @@ onMounted(load)
 
 <template>
   <div class="mx-auto w-full max-w-[1100px] space-y-5">
+    <PendingPanel
+      :config="config"
+      :session="session"
+      :on-session="onSession"
+      :store="store"
+      :on-refresh="load"
+    />
+
     <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">店铺动态</h1>
@@ -211,6 +232,10 @@ onMounted(load)
       </div>
       <div class="flex items-center gap-2">
         <input v-model="keyword" class="apple-input w-56" type="search" placeholder="搜索标题或商品 ID" />
+        <select v-model="typeFilter" class="apple-select w-36">
+          <option value="all">全部类型</option>
+          <option v-for="(label, value) in typeLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
         </button>

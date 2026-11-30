@@ -67,11 +67,8 @@ function selectedOldId(item) {
 }
 
 async function recordEvent(event) {
-  try {
-    await insertEvent(props.config, props.session, event, props.onSession || undefined)
-  } catch {
-    // 动态记录失败不影响确认结果
-  }
+  // 失败交给上层提示，便于重试（不静默丢失）
+  await insertEvent(props.config, props.session, event, props.onSession || undefined)
 }
 
 async function confirmCdpItem(item, value) {
@@ -82,7 +79,16 @@ async function confirmCdpItem(item, value) {
   const extra = item.extra || {}
   const occurredAt = new Date().toISOString()
   if (decision === 'repost') {
-    await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date())
+    try {
+      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date())
+    } catch (error) {
+      if (error?.code !== 'NEEDS_MERGE_CONFIRM') throw error
+      const ok = window.confirm('新商品已作为独立上新记录存在，确认并入旧商品血缘吗？')
+      if (!ok) return
+      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date(), {
+        confirmMerge: true,
+      })
+    }
     await recordEvent({
       item_id: item.item_id,
       type: 'repost',
@@ -136,6 +142,8 @@ async function choose(item, value) {
 
 async function acceptAll() {
   const list = [...items.value]
+  if (!list.length) return
+  if (!window.confirm(`将按建议处理 ${list.length} 项，确认继续？`)) return
   for (const item of list) {
     if (item.suggestion) await choose(item, item.suggestion)
   }

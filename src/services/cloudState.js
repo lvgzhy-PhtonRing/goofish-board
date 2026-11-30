@@ -1,5 +1,6 @@
 // 看板数据通道：把 Supabase 两张快照表适配成 republishStore 需要的读写接口。
 import { loadRow, saveRow } from './supabaseClient.js'
+import { fetchShopStatus } from './automationApi.js'
 
 export const VITALITY_TABLE = 'goofish_vitality'
 export const BOARD_TABLE = 'goofish_board_state'
@@ -30,6 +31,9 @@ export function createCloudStore({ config, getSession, onSession }) {
     async readVitality() {
       const { payload } = await loadRow(config, VITALITY_TABLE, getSession(), { onSession })
       return payload
+    },
+    async readShopStatus() {
+      return fetchShopStatus(config, getSession(), onSession)
     },
   }
 }

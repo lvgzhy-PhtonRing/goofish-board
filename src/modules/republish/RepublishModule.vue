@@ -1,12 +1,15 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { createCloudStore } from '../../services/cloudState.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
+import { lineReasonText } from '../../engine/ctrThreshold.js'
 import { fetchShopStatus, insertEvent } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
-import PendingPanel from './PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
+
+const openAction = inject('openAction', null)
+const selectTab = inject('selectTab', null)
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -27,7 +30,6 @@ const isLoading = ref(true)
 const pageError = ref('')
 const actionKey = ref('')
 const tick = ref(Date.now())
-const skipped = ref(new Set())
 const checklist = ref({})
 const repostDialogOpen = ref(false)
 const repostTarget = ref(null)
@@ -44,10 +46,7 @@ const manualItems = ref([])
 let clockTimer
 let toastTimer
 
-const topQueue = computed(() =>
-  (dashboard.value?.queue || []).filter((item) => !skipped.value.has(item.itemId)).slice(0, 4),
-)
-const quota = computed(() => dashboard.value?.quota)
+const topQueue = computed(() => (dashboard.value?.queue || []).slice(0, 4))
 const dataStatus = computed(() => dashboard.value?.data_status)
 const poolIsFull = computed(() => {
   if (!dashboard.value) return false
@@ -200,7 +199,7 @@ async function loadManualItems() {
       merged.set(itemId, { ...(merged.get(itemId) || {}), ...item, source: 'excel' })
     }
     const offlined = new Set((dashboard.value?.offlined || []).map((row) => String(row.itemId)))
-    const terminal = new Set(['OFFLINED', 'REPOSTED', 'CANCELED', 'ARCHIVED'])
+    const terminal = new Set(['REPOSTED', 'CANCELED'])
     const poolStatuses = dashboard.value?.pool_statuses || {}
     manualItems.value = [...merged.values()].filter((item) => {
       const itemId = String(item.itemId)
@@ -215,10 +214,7 @@ async function loadManualItems() {
 }
 
 async function openManualOffline() {
-  manualOpen.value = true
-  manualKeyword.value = ''
-  manualDate.value = localDate(new Date())
-  await loadManualItems()
+  if (openAction) openAction({ type: 'offline' })
 }
 
 async function manualOfflineAction(item) {
@@ -264,7 +260,6 @@ async function runAction(key, action, success) {
   try {
     await action()
     toast(success)
-    skipped.value = new Set()
     await loadDashboard()
     return true
   } catch (error) {
@@ -287,8 +282,14 @@ function setChecklist(itemId, key, value) {
   }
 }
 
-function skipItem(itemId) {
-  skipped.value = new Set([...skipped.value, itemId])
+async function skipItem(itemId) {
+  try {
+    await store.skipItem(itemId)
+    await loadDashboard()
+    toast('今天不再显示该商品')
+  } catch (err) {
+    toast(err?.message || '跳过失败', 'danger')
+  }
 }
 
 function formatDate(value) {
@@ -337,7 +338,8 @@ function countdown(item) {
 
 function repostReady(item) {
   void tick.value
-  return Boolean(item.repostAvailableAt) && new Date(item.repostAvailableAt).getTime() <= Date.now()
+  // W0-3：记录重发不受 24 小时静置限制；倒计时仅作提示
+  return Boolean(item?.itemId)
 }
 
 function retestCountdown(item) {
@@ -351,6 +353,10 @@ function retestCountdown(item) {
 }
 
 function openRepost(item) {
+  if (openAction) {
+    openAction({ type: 'repost', itemId: item?.itemId || '' })
+    return
+  }
   repostTarget.value = item
   newItemId.value = ''
   repostDialogOpen.value = true
@@ -435,6 +441,20 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <section v-if="dashboard?.ctr_lines" class="apple-card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs">
+      <template v-if="dashboard.ctr_lines.available">
+        <span class="font-bold text-gray-700">点击率阈值（本店分布）</span>
+        <span>偏低线 <strong class="text-gray-900">{{ dashboard.ctr_lines.low.toFixed(2) }}%</strong></span>
+        <span>很低线 <strong class="text-gray-900">{{ dashboard.ctr_lines.veryLow.toFixed(2) }}%</strong></span>
+        <span>样本 <strong class="text-gray-900">{{ dashboard.ctr_lines.sampleSize }}</strong> 件</span>
+        <span v-if="dashboard.ctr_lines.stale" class="rounded bg-amber-50 px-2 py-0.5 font-bold text-amber-700">清单较旧</span>
+      </template>
+      <template v-else>
+        <span class="font-bold text-gray-700">点击率阈值暂不可用</span>
+        <span class="text-gray-500">{{ lineReasonText(dashboard.ctr_lines.reason) }}</span>
+      </template>
+    </section>
+
     <section
       v-if="dataStatus && !dataStatus.available"
       class="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
@@ -475,67 +495,17 @@ onUnmounted(() => {
         <ul class="list-disc space-y-1 pl-5">
           <li>同一商品链接累计编辑 ≤3 次，否则判定“商品不稳定”降权</li>
           <li>删除后新建链接须换首图 + 改标题前置词 + 微调价格，否则触发“重复铺货”降权</li>
-          <li>两轮重发止损；每日配额：上新+重发 ≥3 或重发 ≥2 锁定</li>
+          <li>两轮重发止损（只停止推荐；已发生的重发照实记录）</li>
         </ul>
       </div>
     </details>
 
-    <PendingPanel
-      :config="config"
-      :session="session"
-      :on-session="onSession"
-      :store="store"
-      :on-refresh="loadDashboard"
-    />
-
-    <section class="grid gap-3 md:grid-cols-3">
-      <div class="apple-card flex items-center justify-between p-5">
-        <div>
-          <p class="text-xs font-bold uppercase tracking-wider text-gray-500">今日真实上新</p>
-          <p class="mt-2 text-3xl font-black tabular-nums text-gray-900">
-            {{ quota?.new_listings_today ?? 0 }}<span class="ml-1 text-sm font-medium text-gray-400">件</span>
-          </p>
-        </div>
-        <span class="max-w-[130px] text-right text-[11px] leading-snug text-gray-400">
-          由 CDP 新增确认自动计数
-        </span>
-      </div>
-
-      <div class="apple-card p-5">
-        <div class="flex items-end justify-between gap-3">
-          <div>
-            <p class="text-xs font-bold uppercase tracking-wider text-gray-500">今日重发</p>
-            <p class="mt-2 text-3xl font-black tabular-nums text-gray-900">
-              {{ quota?.reposts_today ?? 0 }}<span class="text-gray-400"> / 2</span>
-            </p>
-          </div>
-          <p class="text-right text-xs text-gray-500">
-            建议余量<br /><strong class="text-xl text-gray-800">{{ quota?.remaining_suggested ?? 0 }}</strong>
-          </p>
-        </div>
-        <div class="mt-3 h-2 overflow-hidden rounded-full bg-gray-100">
-          <div
-            class="h-full rounded-full bg-gray-800 transition-all"
-            :style="{ width: `${Math.min(((quota?.reposts_today ?? 0) / 2) * 100, 100)}%` }"
-          ></div>
-        </div>
-      </div>
-
-      <div class="apple-card flex items-center gap-3 p-5" :class="quota?.locked ? 'border-red-300 bg-red-50' : 'bg-gray-50'">
-        <i
-          class="fa-solid text-2xl"
-          :class="quota?.locked ? 'fa-shield-halved text-danger' : 'fa-shield-check text-success'"
-        />
-        <div>
-          <p class="font-bold" :class="quota?.locked ? 'text-red-900' : 'text-gray-800'">
-            {{ quota?.locked ? '今日配额已锁定' : '配额安全' }}
-          </p>
-          <p class="mt-1 text-xs text-gray-500">上新 + 重发 ≥ 3 或重发 ≥ 2 时锁定</p>
-        </div>
-      </div>
+    <section class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+      <span><i class="fa-solid fa-circle-exclamation mr-1" />待确认的新品/下架处理已移到「店铺动态」顶部。</span>
+      <button class="btn btn-outline btn-sm" @click="selectTab && selectTab('archive')">去处理</button>
     </section>
 
-    <section class="space-y-3">
+    <section class="grid gap-3 md:grid-cols-3">
       <div class="flex items-center justify-between">
         <div>
           <h2 class="text-lg font-black text-gray-900">优先动作</h2>
@@ -640,7 +610,7 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">
               <button
                 class="btn btn-danger btn-sm"
-                :disabled="!dataStatus?.available || !!quota?.locked || !checklistFor(item.itemId).confirmed || !!actionKey"
+                :disabled="!dataStatus?.available || !checklistFor(item.itemId).confirmed || !!actionKey"
                 @click="confirmOfflineAction(item)"
               >
                 <i class="fa-solid" :class="actionKey === `offline:${item.itemId}` ? 'fa-circle-notch animate-spin' : 'fa-arrow-down'" />
@@ -799,7 +769,7 @@ onUnmounted(() => {
             <i class="fa-solid fa-box-open text-warning" />下架区（暂存）
             <span class="rounded bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-500">{{ dashboard?.offlined.length ?? 0 }} 件</span>
           </p>
-          <p class="text-xs text-gray-400">不占 15 件排队池；满 24 小时可重发，也可直接移出</p>
+          <p class="text-xs text-gray-400">不占 15 件排队池；满 24 小时可重发（未满也可照实记录），也可直接移出</p>
         </div>
         <div class="mt-3 space-y-3">
           <article
@@ -825,7 +795,7 @@ onUnmounted(() => {
               <p class="mt-1 font-mono text-sm font-black text-amber-950">{{ countdown(item) }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <button class="btn btn-primary btn-sm" :disabled="!repostReady(item) || !!quota?.locked || !!actionKey" @click="openRepost(item)">
+              <button class="btn btn-primary btn-sm" :disabled="!repostReady(item) || !!actionKey" @click="openRepost(item)">
                 <i class="fa-solid fa-circle-check" />确认重发
               </button>
               <button class="btn btn-outline btn-sm" :disabled="!!actionKey" @click="removeOfflineAction(item)">
@@ -834,6 +804,28 @@ onUnmounted(() => {
             </div>
           </article>
           <div v-if="!dashboard?.offlined.length" class="py-10 text-center text-sm text-gray-500">下架区暂无商品</div>
+        </div>
+      </div>
+
+      <div v-if="activeTab === 'offlined' && dashboard?.archived?.length" class="apple-card">
+        <p class="flex items-center gap-2 text-sm font-bold text-gray-800">
+          <i class="fa-solid fa-triangle-exclamation text-danger" />超限归档
+          <span class="rounded bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600">{{ dashboard.archived.length }} 件</span>
+        </p>
+        <p class="mt-1 text-xs text-gray-400">重发轮次超过两轮：照实记录，但不再进入推荐</p>
+        <div class="mt-3 space-y-2">
+          <div
+            v-for="item in dashboard.archived"
+            :key="item.itemId"
+            class="flex items-center gap-3 rounded-lg border border-red-100 bg-red-50/50 p-3"
+          >
+            <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="24" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold text-gray-800">{{ item.title || item.itemId }}</p>
+              <p class="mt-1 font-mono text-[10px] text-gray-400">{{ item.itemId }} · 第 {{ item.republishRound }} 轮</p>
+            </div>
+            <span class="rounded bg-red-100 px-2 py-1 text-[10px] font-bold text-red-700">超限</span>
+          </div>
         </div>
       </div>
 
@@ -875,92 +867,6 @@ onUnmounted(() => {
       <span>数据时间：{{ formatDate(dataStatus?.fetched_at) }}</span>
     </footer>
 
-    <div
-      v-if="manualOpen"
-      class="modal-overlay"
-      tabindex="-1"
-      @click.self="manualOpen = false"
-      @keydown.esc="manualOpen = false"
-    >
-      <div class="glass-modal flex max-h-[82vh] w-full max-w-3xl flex-col p-6">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 class="text-lg font-bold text-gray-900">手动下架（进入暂存区）</h3>
-            <p class="mt-1 text-sm text-gray-500">选择任意商品并记录下架日期；不占 15 件排队池。</p>
-          </div>
-          <button class="btn btn-outline btn-sm" @click="manualOpen = false">关闭</button>
-        </div>
-
-        <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_190px]">
-          <input v-model="manualKeyword" class="apple-input" type="search" placeholder="搜索标题 / 商品 ID / 价格" />
-          <label class="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-500">
-            <span class="whitespace-nowrap">下架日期</span>
-            <input v-model="manualDate" class="min-w-0 flex-1 bg-transparent text-sm text-gray-800 outline-none" type="date" :max="today" />
-          </label>
-        </div>
-        <p class="mt-2 text-[11px] text-gray-400">历史日期按当天 00:00 记录；今天按下架时刻记录。下架后自动写入店铺动态。</p>
-
-        <section v-if="manualError" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-danger">
-          {{ manualError }}
-        </section>
-
-        <div class="mt-3 min-h-0 flex-1 overflow-y-auto rounded-lg border border-gray-100">
-          <div v-if="manualLoading" class="py-10 text-center text-sm text-gray-400">
-            <i class="fa-solid fa-circle-notch mr-2 animate-spin" />正在读取商品…
-          </div>
-          <div v-else-if="!manualFiltered.length" class="py-10 text-center text-sm text-gray-400">
-            没有匹配的商品
-          </div>
-          <div
-            v-for="item in manualFiltered"
-            v-else
-            :key="item.itemId"
-            class="flex items-center gap-3 border-b border-gray-100 px-3 py-2.5 last:border-b-0"
-          >
-            <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="36" />
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-semibold text-gray-800">{{ item.title || item.itemId }}</p>
-              <p class="mt-0.5 font-mono text-[10px] text-gray-400">
-                {{ item.itemId }} · ¥{{ formatPrice(item.price) }}
-                <span v-if="item.createTime"> · 上架 {{ String(item.createTime).slice(0, 10) }}</span>
-              </p>
-            </div>
-            <span class="whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-bold" :class="manualStatusTone(item.itemId)">
-              {{ manualStatus(item.itemId) }}
-            </span>
-            <button
-              class="btn btn-outline btn-sm whitespace-nowrap"
-              :disabled="!!actionKey"
-              @click="manualOfflineAction(item)"
-            >
-              <i class="fa-solid" :class="actionKey === `manual-offline:${item.itemId}` ? 'fa-circle-notch animate-spin' : 'fa-arrow-down'" />
-              下架
-            </button>
-          </div>
-        </div>
-
-        <p class="mt-3 text-[11px] text-gray-400">共 {{ manualFiltered.length }} 件可选 · 已在下架区的商品不重复显示</p>
-      </div>
-    </div>
-
-    <div v-if="repostDialogOpen" class="modal-overlay" tabindex="-1" @click.self="repostDialogOpen = false" @keydown.esc="repostDialogOpen = false">
-      <div class="glass-modal w-full max-w-md p-6">
-        <h3 class="text-lg font-bold text-gray-900">确认已重发</h3>
-        <p class="mt-1 text-sm text-gray-500">请录入闲鱼生成的新商品 ID，系统会关联原商品谱系并累计轮次。</p>
-        <label class="mt-4 block">
-          <span class="mb-1 block text-xs font-semibold text-gray-500">新商品 ID</span>
-          <input v-model="newItemId" class="apple-input" inputmode="numeric" autocomplete="off" placeholder="粘贴新版商品 ID" autofocus />
-        </label>
-        <p class="mt-2 text-xs text-gray-400">新 ID 必须不同于旧 ID，且不能已被使用或出现在当前活力数据中。</p>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="btn btn-outline" :disabled="!!actionKey" @click="repostDialogOpen = false">取消</button>
-          <button class="btn btn-primary" :disabled="!newItemId.trim() || !!actionKey" @click="submitRepost">
-            <i class="fa-solid" :class="actionKey.startsWith('repost:') ? 'fa-circle-notch animate-spin' : 'fa-circle-check'" />
-            确认重发
-          </button>
-        </div>
-      </div>
-    </div>
 
     <div
       v-if="toastMessage"
