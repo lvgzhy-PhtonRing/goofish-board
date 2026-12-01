@@ -508,7 +508,7 @@ onMounted(load)
             <div class="flex items-center gap-2">
               <ProductThumb
                 :item-id="card.itemId"
-                :pic-url="card.event.picUrl || ''"
+                :pic-url="card.picUrl"
                 :base="config.supabaseUrl"
                 :size="28"
               />
