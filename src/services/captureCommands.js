@@ -9,9 +9,9 @@ export function heartbeatAgeMinutes(heartbeat, now = Date.now()) {
 
 /**
  * 四种主状态 + 排队/失败：
- * offline / capturing / login-required / queued / failed / done / idle
+ * offline / capturing / login-required / queued / failed / partial / done / idle
  */
-export function deriveCaptureStatus({ heartbeat, latestCommand, todaySuccess, now = Date.now() }) {
+export function deriveCaptureStatus({ heartbeat, latestCommand, todaySuccess, capture, now = Date.now() }) {
   const age = heartbeatAgeMinutes(heartbeat, now)
   if (!heartbeat || age > OFFLINE_AFTER_MINUTES) {
     return { mode: 'offline', label: '本地程序离线', detail: '请在电脑上启动本地程序' }
@@ -29,6 +29,27 @@ export function deriveCaptureStatus({ heartbeat, latestCommand, todaySuccess, no
   }
   if (latestCommand?.status === 'pending') {
     return { mode: 'queued', label: '已排队', detail: '本地程序启动后将执行' }
+  }
+  // 统一抓取分项模型优先：总状态直接来自本地端各分项的真实成败
+  const failedStep = (capture?.steps
+    ? Object.values(capture.steps).find((step) => step && step.ok === false)
+    : null)
+  if (capture?.overall === 'failed') {
+    return {
+      mode: 'failed',
+      label: '上次抓取失败',
+      detail: failedStep?.label ? `${failedStep.label}失败` : '请重试',
+    }
+  }
+  if (capture?.overall === 'partial') {
+    return {
+      mode: 'partial',
+      label: '上次抓取部分成功',
+      detail: failedStep?.label ? `${failedStep.label}失败` : '部分分项失败',
+    }
+  }
+  if (capture?.overall === 'success') {
+    return { mode: 'done', label: '上次抓取成功', detail: '全部分项成功' }
   }
   if (latestCommand?.status === 'failed') {
     return {

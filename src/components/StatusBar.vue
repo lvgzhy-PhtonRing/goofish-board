@@ -8,7 +8,7 @@ import {
   hasCaptureSucceededSince,
 } from '../services/automationApi.js'
 import { deriveCaptureStatus, startOfTodayIso } from '../services/captureCommands.js'
-import { formatShort as formatShortBj } from '../services/beijingTime.js'
+import { formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -32,6 +32,7 @@ const status = computed(() =>
     heartbeat: heartbeat.value,
     latestCommand: latestCommand.value,
     todaySuccess: todaySuccess.value,
+    capture: capture.value,
   }),
 )
 
@@ -41,6 +42,7 @@ const TONE = {
   'login-required': 'text-warning',
   queued: 'text-primary',
   failed: 'text-danger',
+  partial: 'text-warning',
   done: 'text-success',
   idle: 'text-warning',
 }
@@ -50,6 +52,7 @@ const ICON = {
   'login-required': 'fa-right-to-bracket',
   queued: 'fa-clock',
   failed: 'fa-triangle-exclamation',
+  partial: 'fa-circle-half-stroke',
   done: 'fa-circle-check',
   idle: 'fa-circle-exclamation',
 }
@@ -58,6 +61,30 @@ const toneClass = computed(() => TONE[status.value.mode] || 'text-gray-600')
 const iconClass = computed(() => ICON[status.value.mode] || 'fa-circle-info')
 
 const lastCaptureAt = computed(() => heartbeat.value?.payload?.last_success_at || '')
+
+// 统一抓取分项状态（与本地控制台同一模型）
+const capture = computed(() => heartbeat.value?.payload?.capture || null)
+const captureSteps = computed(() => {
+  const cs = capture.value
+  if (!cs?.steps) return []
+  return ['orders', 'status', 'events', 'metrics']
+    .filter((key) => cs.steps[key])
+    .map((key) => ({
+      key,
+      ok: Boolean(cs.steps[key].ok),
+      label: cs.steps[key].label || key,
+      detail: cs.steps[key].detail || '',
+      updatedAt: cs.steps[key].updatedAt || '',
+      lastSuccessAt: cs.steps[key].lastSuccessAt || '',
+    }))
+})
+const captureTone = computed(() => {
+  const overall = capture.value?.overall
+  if (overall === 'success') return 'text-emerald-600'
+  if (overall === 'partial') return 'text-amber-600'
+  if (overall === 'failed') return 'text-rose-600'
+  return 'text-gray-400'
+})
 
 const excelDays = computed(() => {
   const fetched = latestSnapshot.value?.fetched_at
@@ -82,7 +109,7 @@ const showPrompt = computed(
 )
 
 function formatTime(value) {
-  return formatShortBj(value, '—')
+  return formatDateTimeBj(value, '—')
 }
 
 async function refresh() {
@@ -165,7 +192,10 @@ onUnmounted(stopPolling)
         {{ status.label }}
       </span>
       <span class="text-gray-500">{{ status.detail }}</span>
-      <span v-if="lastCaptureAt" class="text-gray-400">上次成功：{{ formatTime(lastCaptureAt) }}</span>
+      <span v-if="capture" class="font-semibold" :class="captureTone">
+        上次抓取：{{ capture.overallLabel }}
+      </span>
+      <span v-if="lastCaptureAt" class="text-gray-400">上次完整成功：{{ formatTime(lastCaptureAt) }}</span>
       <span class="rounded px-2 py-0.5 font-semibold" :class="excelState.tone">{{ excelState.label }}</span>
       <div class="ml-auto flex items-center gap-1.5">
         <button class="btn btn-outline btn-xs" @click="emit('open-action')">
@@ -178,6 +208,27 @@ onUnmounted(stopPolling)
           <i class="fa-solid fa-arrows-rotate" />刷新状态
         </button>
       </div>
+    </div>
+
+    <div
+      v-if="captureSteps.length"
+      class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-[11px]"
+    >
+      <span class="font-bold text-gray-500">抓取分项</span>
+      <span
+        v-for="step in captureSteps"
+        :key="step.key"
+        class="flex items-center gap-1.5"
+        :title="step.detail"
+      >
+        <span class="h-2 w-2 rounded-full" :class="step.ok ? 'bg-emerald-500' : 'bg-rose-500'"></span>
+        <span class="font-semibold text-gray-700">{{ step.label }}</span>
+        <span :class="step.ok ? 'text-emerald-600' : 'text-rose-600'">{{ step.ok ? '成功' : '失败' }}</span>
+        <span class="text-gray-400">{{ formatTime(step.updatedAt) }}</span>
+        <span v-if="step.lastSuccessAt && step.lastSuccessAt !== step.updatedAt" class="text-gray-400">
+          （最后成功 {{ formatTime(step.lastSuccessAt) }}）
+        </span>
+      </span>
     </div>
 
     <div

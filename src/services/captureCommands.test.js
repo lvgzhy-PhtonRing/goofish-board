@@ -89,6 +89,57 @@ describe('deriveCaptureStatus', () => {
     const status = deriveCaptureStatus({ heartbeat: heartbeat(0.5), now: NOW })
     expect(status.mode).toBe('idle')
   })
+
+  it('uses unified capture model: success', () => {
+    const status = deriveCaptureStatus({
+      heartbeat: heartbeat(0.5),
+      capture: { overall: 'success', overallLabel: '成功', steps: {} },
+      now: NOW,
+    })
+    expect(status.mode).toBe('done')
+    expect(status.label).toContain('成功')
+  })
+
+  it('uses unified capture model: partial with failed step label', () => {
+    const status = deriveCaptureStatus({
+      heartbeat: heartbeat(0.5),
+      capture: {
+        overall: 'partial',
+        overallLabel: '部分成功',
+        steps: {
+          orders: { ok: false, label: '订单' },
+          status: { ok: true, label: '在售清单' },
+        },
+      },
+      now: NOW,
+    })
+    expect(status.mode).toBe('partial')
+    expect(status.detail).toContain('订单')
+  })
+
+  it('uses unified capture model: failed', () => {
+    const status = deriveCaptureStatus({
+      heartbeat: heartbeat(0.5),
+      latestCommand: { status: 'succeeded' },
+      capture: {
+        overall: 'failed',
+        overallLabel: '失败',
+        steps: { orders: { ok: false, label: '订单' } },
+      },
+      now: NOW,
+    })
+    expect(status.mode).toBe('failed')
+  })
+
+  it('unified capture model overrides stale failed command', () => {
+    const status = deriveCaptureStatus({
+      heartbeat: heartbeat(0.5),
+      latestCommand: { status: 'failed', error: '旧命令' },
+      capture: { overall: 'success', overallLabel: '成功', steps: {} },
+      now: NOW,
+    })
+    expect(status.mode).toBe('done')
+  })
 })
 
 describe('startOfTodayIso', () => {
