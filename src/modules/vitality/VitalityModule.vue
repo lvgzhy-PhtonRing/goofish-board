@@ -5,6 +5,7 @@ import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
 import { sourceMeta } from '../../services/dataSources.js'
+import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
@@ -200,12 +201,7 @@ function formatInt(value) {
 }
 
 function formatDateTime(value) {
-  if (!value) return '—'
-  const text = String(value).trim()
-  const date = new Date(text.includes('T') ? text : text.replace(' ', 'T'))
-  if (Number.isNaN(date.getTime())) return text
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return formatDateTimeBj(value, '—')
 }
 
 function cellValue(item, column) {

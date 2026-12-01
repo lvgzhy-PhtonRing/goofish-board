@@ -6,6 +6,7 @@ import { lineReasonText } from '../../engine/ctrThreshold.js'
 import { fetchShopStatus, insertEvent } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
+import { formatDateTime as formatDateTimeBj, formatDate as formatDateBj } from '../../services/beijingTime.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const openAction = inject('openAction', null)
@@ -293,13 +294,11 @@ async function skipItem(itemId) {
 }
 
 function formatDate(value) {
-  if (!value) return '—'
-  const date = new Date(String(value).replace(' ', 'T'))
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return formatDateTimeBj(value, '—')
 }
 
 function formatDay(value) {
-  return value ? String(value).slice(0, 10) : '—'
+  return value ? formatDateBj(value) : '—'
 }
 
 function formatNumber(value) {

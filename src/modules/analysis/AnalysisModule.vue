@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { loadAnalysisData } from '../../services/analysisData.js'
 import { compare, METRICS } from '../../engine/attribution.js'
+import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -165,7 +166,7 @@ onMounted(load)
                 <td class="max-w-[240px] truncate" :title="row.title || row.action.itemId">
                   {{ row.title || row.action.itemId }}
                 </td>
-                <td>{{ String(row.action.occurredAt || '').slice(0, 16).replace('T', ' ') }}</td>
+                <td>{{ formatDateTimeBj(row.action.occurredAt) }}</td>
                 <td>
                   <span class="rounded px-2 py-0.5 text-[10px] font-bold" :class="STATUS_TONE[row.result.status]">
                     {{ STATUS_TEXT[row.result.status] }}

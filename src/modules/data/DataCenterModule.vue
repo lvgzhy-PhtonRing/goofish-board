@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { createCommand, fetchCaptures, fetchSnapshots } from '../../services/automationApi.js'
+import { formatShort } from '../../services/beijingTime.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -47,11 +48,7 @@ const calendar = computed(() => {
 const gaps = computed(() => calendar.value.filter((day) => !day.covered).map((day) => day.label))
 
 function formatTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return formatShort(value, '—')
 }
 
 async function load() {

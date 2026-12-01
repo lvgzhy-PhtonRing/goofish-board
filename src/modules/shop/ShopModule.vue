@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { fetchShopMetrics } from '../../services/automationApi.js'
+import { formatDateTime } from '../../services/beijingTime.js'
 import { sourceMeta } from '../../services/dataSources.js'
 
 const props = defineProps({
@@ -40,7 +41,7 @@ const historyRows = computed(() =>
   records.value.map((row) => {
     const range1 = row.payload?.range1 || {}
     return {
-      at: row.captured_at,
+      at: formatDateTime(row.captured_at),
       visits: range1.overview?.['商品访问次数']?.value ?? '—',
       exposure: range1.overview?.['商品曝光次数']?.value ?? '—',
       views: range1.overview?.['商品浏览次数']?.value ?? '—',
@@ -147,12 +148,12 @@ onMounted(load)
         <div>
           <p class="font-bold">本次抓取不完整</p>
           <p class="mt-1 text-sm">{{ latest.reason || '页面未加载出完整数据' }}</p>
-          <p class="mt-1 text-xs">数据时间：{{ latest.captured_at }}</p>
+          <p class="mt-1 text-xs">数据时间：{{ formatDateTime(latest.captured_at) }}</p>
         </div>
       </section>
 
       <div v-else class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-500">
-        <span><i class="fa-regular fa-clock mr-1" />抓取时间：{{ latest.captured_at }}</span>
+        <span><i class="fa-regular fa-clock mr-1" />抓取时间：{{ formatDateTime(latest.captured_at) }}</span>
         <span class="text-success"><i class="fa-solid fa-circle-check mr-1" />抓取完整</span>
         <span class="rounded-md px-2 py-0.5" :class="sourceMeta('cdp').badge">
           来源：{{ sourceMeta('cdp').label }} · 可信度：{{ sourceMeta('cdp').confidence }}

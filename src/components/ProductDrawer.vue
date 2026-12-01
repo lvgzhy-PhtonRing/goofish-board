@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { fetchEvents, fetchSnapshotSeries } from '../services/automationApi.js'
 import { loadRow } from '../services/supabaseClient.js'
 import { eventDay, toDay } from '../services/events.js'
+import { formatDate as formatDateBj, formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
 import ProductThumb from './ProductThumb.vue'
 import Sparkline from './Sparkline.vue'
 
@@ -81,7 +82,7 @@ const series = computed(() => {
       const row = rows.find((entry) => String(entry.itemId) === targetId)
       if (!row) return null
       return {
-        ds: winEnd || String(snap.fetched_at || '').slice(0, 10),
+        ds: winEnd || formatDateBj(snap.fetched_at),
         exposure: num(row.exposure),
         exposurePeople: num(row.exposurePeople),
         viewCount: num(row.viewCount),
@@ -205,7 +206,7 @@ watch(
             <p class="mt-1 font-mono text-[10px] text-gray-400">{{ itemId }}</p>
             <p class="mt-1 text-xs text-gray-500">
               <span v-if="item?.price">¥{{ item.price }}</span>
-              <span v-if="item?.createTime"> · 上架 {{ String(item.createTime).slice(0, 10) }}</span>
+              <span v-if="item?.createTime"> · 上架 {{ formatDateBj(item.createTime) }}</span>
             </p>
           </div>
         </div>
@@ -253,9 +254,7 @@ watch(
               class="flex justify-between gap-2"
             >
               <span>{{ TYPE_LABELS[event.type] || event.type }}</span>
-              <span class="text-gray-400">{{
-                String(event.occurred_at || '').slice(0, 16).replace('T', ' ')
-              }}</span>
+              <span class="text-gray-400">{{ formatDateTimeBj(event.occurred_at) }}</span>
             </li>
           </ul>
         </section>

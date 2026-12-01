@@ -5,6 +5,7 @@ import { loadRow } from '../../services/supabaseClient.js'
 import { eventSourceMeta } from '../../services/dataSources.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import { createCloudStore } from '../../services/cloudState.js'
+import { formatDate as formatDayBj, formatTime as formatTimeBj } from '../../services/beijingTime.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
 import PendingPanel from '../republish/PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
@@ -101,7 +102,7 @@ const enriched = computed(() => {
 const months = computed(() => {
   const byDate = new Map()
   for (const event of enriched.value) {
-    const day = String(event.occurred_at || '').slice(0, 10)
+    const day = event.occurred_at ? formatDayBj(event.occurred_at) : ''
     if (!day) continue
     if (!byDate.has(day)) byDate.set(day, new Map())
     const dayMap = byDate.get(day)
@@ -177,11 +178,7 @@ function dayNumber(day) {
 function formatTime(input) {
   const value = typeof input === 'string' ? input : input?.occurred_at
   if (input && typeof input === 'object' && input.data?.dateOnly) return '日期补录'
-  if (!value) return ''
-  const date = new Date(String(value).replace(' ', 'T'))
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return formatTimeBj(value)
 }
 
 async function load() {

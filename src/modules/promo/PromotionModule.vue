@@ -7,6 +7,7 @@ import {
   updatePromotion,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
+import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const props = defineProps({
@@ -300,8 +301,8 @@ onMounted(load)
             <tbody>
               <tr v-for="row in activePromotions" :key="row.id">
                 <td class="max-w-[280px] truncate">{{ (row.item_ids || []).join('、') }}</td>
-                <td>{{ String(row.start_at || '').slice(0, 16).replace('T', ' ') }}</td>
-                <td>{{ row.end_at ? String(row.end_at).slice(0, 16).replace('T', ' ') : '—' }}</td>
+                <td>{{ formatDateTimeBj(row.start_at) }}</td>
+                <td>{{ row.end_at ? formatDateTimeBj(row.end_at) : '—' }}</td>
                 <td>{{ runningDays(row) }} 天</td>
                 <td>{{ percent((Number(row.fee_rate) || 0) * 100) }}</td>
                 <td>
