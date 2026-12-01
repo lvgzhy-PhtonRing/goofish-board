@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { createCommand, fetchCaptures, fetchSnapshots } from '../../services/automationApi.js'
+import { fetchHeartbeat, fetchSnapshots } from '../../services/automationApi.js'
 import { formatShort } from '../../services/beijingTime.js'
+import { overallTone, pillClass, statusDot, stepCode, stepStatus } from '../../services/captureBadges.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -11,9 +12,32 @@ const props = defineProps({
 
 const loading = ref(true)
 const error = ref('')
-const notice = ref('')
 const snapshots = ref([])
-const captures = ref([])
+const capture = ref(null)
+
+// CDP 抓取分项：固定顺序，与本地控制台同一模型
+const STEP_ORDER = ['orders', 'status', 'events', 'metrics', 'shopMetrics', 'vitality']
+
+const captureStepRows = computed(() => {
+  const steps = capture.value?.steps
+  if (!steps) return []
+  return STEP_ORDER
+    .map((key) => ({ key, step: steps[key] }))
+    .filter(({ step }) => Boolean(step))
+    .map(({ key, step }) => ({
+      key,
+      code: stepCode(step.code, key),
+      label: step.label || key,
+      status: stepStatus({ ok: step.ok, skipped: step.skipped, has: true }),
+      ok: Boolean(step.ok),
+      skipped: Boolean(step.skipped),
+      detail: step.detail || '',
+      updatedAt: step.updatedAt || '',
+    }))
+})
+
+const overallToneCls = computed(() => overallTone(capture.value?.overall).text)
+const overallLabel = computed(() => capture.value?.overallLabel || '')
 
 const activeSnapshots = computed(() =>
   snapshots.value.filter((row) => !row.deleted_at && row.window_start && row.window_end),
@@ -55,53 +79,16 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [snaps, caps] = await Promise.all([
+    const [snaps, hb] = await Promise.all([
       fetchSnapshots(props.config, props.session, props.onSession || undefined),
-      fetchCaptures(props.config, props.session, props.onSession || undefined),
+      fetchHeartbeat(props.config, props.session, props.onSession || undefined).catch(() => null),
     ])
     snapshots.value = snaps
-    captures.value = caps
+    capture.value = hb?.payload?.capture || null
   } catch (err) {
     error.value = err?.message || '读取数据中心失败'
   } finally {
     loading.value = false
-  }
-}
-
-async function fixDates(row) {
-  const start = window.prompt('覆盖开始日期（YYYY-MM-DD）', row.window_start || '')
-  if (!start) return
-  const end = window.prompt('覆盖结束日期（YYYY-MM-DD）', row.window_end || '')
-  if (!end) return
-  try {
-    await createCommand(
-      props.config,
-      props.session,
-      'import_fix',
-      { snapshot_id: row.id, window_start: start, window_end: end },
-      props.onSession || undefined,
-    )
-    notice.value = '修正指令已提交，本地程序启动后执行。'
-  } catch (err) {
-    error.value = err?.message || '提交修正指令失败'
-  }
-}
-
-async function deleteSnapshot(row) {
-  if (!window.confirm(`确认删除快照「${row.source_file || row.fetched_at}」？该操作会软删除，不影响已推送的本地数据。`)) {
-    return
-  }
-  try {
-    await createCommand(
-      props.config,
-      props.session,
-      'import_delete',
-      { snapshot_id: row.id },
-      props.onSession || undefined,
-    )
-    notice.value = '删除指令已提交，本地程序启动后执行。'
-  } catch (err) {
-    error.value = err?.message || '提交删除指令失败'
   }
 }
 
@@ -113,7 +100,7 @@ onMounted(load)
     <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">数据中心</h1>
-        <p class="mt-1 max-w-3xl text-sm text-gray-500">数据是否新鲜完整：导入历史、覆盖日历与抓取记录。</p>
+        <p class="mt-1 max-w-3xl text-sm text-gray-500">数据是否新鲜完整：CDP 抓取分项、覆盖日历与 Excel 导入历史。</p>
       </div>
       <button class="btn btn-outline" :disabled="loading" @click="load">
         <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
@@ -121,7 +108,44 @@ onMounted(load)
     </header>
 
     <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-danger">{{ error }}</p>
-    <p v-if="notice" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-success">{{ notice }}</p>
+
+    <section class="apple-card">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm font-bold text-gray-800">CDP 抓取分项</p>
+        <span
+          v-if="overallLabel"
+          class="rounded px-2 py-0.5 text-xs font-bold"
+          :class="overallToneCls"
+        >{{ overallLabel }}</span>
+      </div>
+      <p v-if="!captureStepRows.length" class="mt-3 text-sm text-gray-400">
+        暂无分项记录：完成一次抓取后自动显示六项状态与时间。
+      </p>
+      <ul v-else class="mt-2 divide-y divide-gray-100">
+        <li
+          v-for="step in captureStepRows"
+          :key="step.key"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
+        >
+          <span
+            class="rounded border px-2 py-0.5 text-[10px] font-black tracking-wider"
+            :class="pillClass(step.code)"
+          >{{ step.code }}</span>
+          <span class="w-20 font-bold text-gray-700">{{ step.label }}</span>
+          <span class="h-2.5 w-2.5 rounded-full" :class="statusDot(step.status)" />
+          <span
+            class="w-14 font-bold"
+            :class="step.skipped ? 'text-gray-400' : step.ok ? 'text-emerald-600' : 'text-rose-600'"
+          >
+            {{ step.skipped ? '跳过' : step.ok ? '成功' : '失败' }}
+          </span>
+          <span class="max-w-[240px] truncate text-xs text-gray-500">{{ step.detail }}</span>
+          <span v-if="step.updatedAt" class="ml-auto text-right text-xs text-gray-400">
+            更新 {{ formatTime(step.updatedAt) }}
+          </span>
+        </li>
+      </ul>
+    </section>
 
     <section class="apple-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -144,7 +168,7 @@ onMounted(load)
     </section>
 
     <section class="apple-card">
-      <p class="text-sm font-bold text-gray-800">导入历史</p>
+      <p class="text-sm font-bold text-gray-800">Excel 导入历史</p>
       <div class="mt-3 overflow-x-auto">
         <table class="apple-table">
           <thead>
@@ -154,7 +178,6 @@ onMounted(load)
               <th>覆盖日期</th>
               <th>行数</th>
               <th>状态</th>
-              <th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -174,47 +197,9 @@ onMounted(load)
                   {{ row.deleted_at ? '已删除' : '有效' }}
                 </span>
               </td>
-              <td>
-                <div class="flex gap-2">
-                  <button class="btn btn-outline btn-xs" :disabled="!!row.deleted_at" @click="fixDates(row)">修正日期</button>
-                  <button class="btn btn-outline btn-xs" :disabled="!!row.deleted_at" @click="deleteSnapshot(row)">删除</button>
-                </div>
-              </td>
             </tr>
             <tr v-if="!snapshots.length">
-              <td colspan="6" class="py-8 text-center text-sm text-gray-400">暂无导入记录</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="mt-2 text-[11px] text-gray-400">修正与删除在网页发起，由本地程序启动后执行。</p>
-    </section>
-
-    <section class="apple-card">
-      <p class="text-sm font-bold text-gray-800">抓取记录</p>
-      <div class="mt-3 overflow-x-auto">
-        <table class="apple-table">
-          <thead>
-            <tr>
-              <th>开始时间</th>
-              <th>来源</th>
-              <th>结果</th>
-              <th>失败原因</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in captures" :key="row.id">
-              <td>{{ formatTime(row.started_at) }}</td>
-              <td>{{ { auto: '自动', manual: '手动', web: '网页' }[row.trigger] || row.trigger }}</td>
-              <td>
-                <span class="rounded px-2 py-0.5 text-[10px] font-bold" :class="row.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'">
-                  {{ row.ok ? '成功' : '失败' }}
-                </span>
-              </td>
-              <td class="max-w-[320px] truncate" :title="row.reason">{{ row.reason || '—' }}</td>
-            </tr>
-            <tr v-if="!captures.length">
-              <td colspan="4" class="py-8 text-center text-sm text-gray-400">暂无抓取记录</td>
+              <td colspan="5" class="py-8 text-center text-sm text-gray-400">暂无导入记录</td>
             </tr>
           </tbody>
         </table>
