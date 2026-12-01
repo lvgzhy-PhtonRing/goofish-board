@@ -91,6 +91,35 @@ describe('buildVitalityStatus', () => {
     expect(result.newCdpItems[0].picUrl).toBe('https://img.alicdn.com/x.jpg')
   })
 
+  it('counts paid awaiting-shipment/收货 sold items but not 交易成功 history', () => {
+    const result = buildVitalityStatus(
+      [item('a')],
+      shopStatus(['a']),
+      [
+        {
+          item_id: 'ship',
+          type: 'sold',
+          occurred_at: '2026-12-01T10:13:00+08:00',
+          data: { status: '待发货', title: '待发货商品' },
+        },
+        {
+          item_id: 'recv',
+          type: 'sold',
+          occurred_at: '2026-12-01T09:00:00+08:00',
+          data: { status: '等待买家收货', title: '待收货商品' },
+        },
+        {
+          item_id: 'history',
+          type: 'sold',
+          occurred_at: '2026-12-01T08:00:00+08:00',
+          data: { status: '交易成功', title: '历史订单' },
+        },
+      ],
+    )
+
+    expect(result.missingExtra.map((entry) => entry.itemId).sort()).toEqual(['recv', 'ship'])
+  })
+
   it('does not mark every item as missing when no complete snapshot exists', () => {
     const result = buildVitalityStatus([item('a'), item('b')], null, [])
 
