@@ -101,6 +101,7 @@ async function confirmCdpItem(item, value) {
         oldItemId: oldId,
         score: extra.score ?? 1,
         createTime: extra.createTime || '',
+        picUrl: extra.picUrl || '',
         confirmedBy: 'user',
       },
     })
@@ -115,6 +116,7 @@ async function confirmCdpItem(item, value) {
         price: extra.price || '',
         createTime: extra.createTime || '',
         source: 'cdp',
+        picUrl: extra.picUrl || '',
         confirmedBy: 'user',
       },
     })
