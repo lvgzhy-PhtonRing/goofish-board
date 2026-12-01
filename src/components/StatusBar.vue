@@ -64,13 +64,6 @@ const lastCaptureAt = computed(() => heartbeat.value?.payload?.last_success_at |
 
 // 统一抓取分项状态（与本地控制台同一模型）
 const capture = computed(() => heartbeat.value?.payload?.capture || null)
-const captureTone = computed(() => {
-  const overall = capture.value?.overall
-  if (overall === 'success') return 'text-emerald-600'
-  if (overall === 'partial') return 'text-amber-600'
-  if (overall === 'failed') return 'text-rose-600'
-  return 'text-gray-400'
-})
 
 const excelDays = computed(() => {
   const fetched = latestSnapshot.value?.fetched_at
@@ -178,9 +171,6 @@ onUnmounted(stopPolling)
         {{ status.label }}
       </span>
       <span class="text-gray-500">{{ status.detail }}</span>
-      <span v-if="capture" class="font-semibold" :class="captureTone">
-        上次抓取：{{ capture.overallLabel }}
-      </span>
       <span v-if="lastCaptureAt" class="text-gray-400">上次完整成功：{{ formatTime(lastCaptureAt) }}</span>
       <span class="rounded px-2 py-0.5 font-semibold" :class="excelState.tone">{{ excelState.label }}</span>
       <div class="ml-auto flex items-center gap-1.5">
