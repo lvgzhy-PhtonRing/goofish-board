@@ -42,7 +42,10 @@ const columns = [
   { key: 'conversion', label: '转化率', align: 'center', metric: true },
 ]
 
-const totalCount = computed(() => (Array.isArray(payload.value?.vitality) ? payload.value.vitality.length : 0))
+const totalCount = computed(() => {
+  const excelCount = Array.isArray(payload.value?.vitality) ? payload.value.vitality.length : 0
+  return excelCount + (vitalityStatus.value.newCdpItems?.length || 0)
+})
 const isSearching = computed(() => keyword.value.trim().length > 0)
 
 const vitalityStatus = computed(() =>
@@ -79,9 +82,12 @@ const items = computed(() => {
   // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
   // 提前合并，让关键词搜索与 tab 过滤都能作用
   const status = vitalityStatus.value
-  const extras = statusAvailable.value && activeGroup.value !== 'onsale' ? status.missingExtra || [] : []
+  const extras = statusAvailable.value && activeGroup.value === 'missing' ? status.missingExtra || [] : []
   const extraRows = extras.map((extra) => ({ ...extra, metricsMissing: true }))
-  let list = Array.isArray(payload.value?.vitality) ? [...payload.value.vitality, ...extraRows] : []
+  const newRows = statusAvailable.value
+    ? (status.newCdpItems || []).map((item) => ({ ...item, metricsMissing: true }))
+    : []
+  let list = Array.isArray(payload.value?.vitality) ? [...payload.value.vitality, ...newRows, ...extraRows] : []
   const text = keyword.value.trim().toLowerCase()
   if (text) {
     const priceText = text.replace(/[¥￥\s,]/g, '')
@@ -352,7 +358,12 @@ onMounted(load)
                 <template v-if="column.key === 'title'">
                   <div class="flex items-center gap-2">
                     <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="28" />
-                    <span class="block max-w-[240px] truncate">{{ cellValue(item, column) }}</span>
+                    <div class="min-w-0">
+                      <span class="block max-w-[240px] truncate">{{ cellValue(item, column) }}</span>
+                      <span v-if="item.newCapture" class="block text-[10px] text-sky-600">
+                        上新商品未抓取数据，Excel 导入后补齐（通常 1–2 天延迟）
+                      </span>
+                    </div>
                   </div>
                 </template>
                 <template v-else-if="column.key === 'status'">

@@ -23,6 +23,13 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
         : null
   const onSaleIds = new Set((cdpItems || []).map((item) => String(item?.itemId || '')).filter(Boolean))
   const vitalityIds = new Set((items || []).map((item) => String(item?.itemId || '')).filter(Boolean))
+  const metaById = new Map()
+  for (const event of events || []) {
+    const key = eventKey(event)
+    if (!key || metaById.has(key)) continue
+    const data = event?.data || {}
+    if (data.title || data.picUrl) metaById.set(key, data)
+  }
 
   const eventById = new Map()
   for (const event of events || []) {
@@ -96,6 +103,25 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     })
   }
 
+  // 合成行：CDP 在售、但 Excel 尚未导出过的新品（通常 1-2 天后才进 Excel）
+  const newCdpItems = []
+  if (cdpAvailable) {
+    for (const item of cdpItems || []) {
+      const itemId = String(item?.itemId || '')
+      if (!itemId || vitalityIds.has(itemId)) continue
+      const meta = metaById.get(itemId) || {}
+      newCdpItems.push({
+        itemId,
+        title: item.title || meta.title || '',
+        price: item.price ?? meta.price ?? '',
+        createTime: item.createTime || '',
+        picUrl: item.picUrl || meta.picUrl || '',
+        newCapture: true,
+        cdpStatus: { key: 'onsale', label: '在售' },
+      })
+    }
+  }
+
   // 活力列表内的缺失（差集），与合成行分开计数
   const missingVitalityCount = cdpAvailable
     ? (items || []).filter((item) => !onSaleIds.has(String(item?.itemId || ''))).length
@@ -111,8 +137,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     missingCount,
     missingVitalityCount,
     missingExtra,
-    newCdpCount: cdpItems
-      ? (cdpItems || []).filter((item) => !vitalityIds.has(String(item?.itemId || ''))).length
-      : 0,
+    newCdpItems,
+    newCdpCount: newCdpItems.length,
   }
 }

@@ -67,7 +67,28 @@ describe('buildVitalityStatus', () => {
 
     expect(result.cdpCount).toBe(3)
     expect(result.newCdpCount).toBe(2)
+    expect(result.newCdpItems.map((entry) => entry.itemId)).toEqual(['new-1', 'new-2'])
+    expect(result.newCdpItems[0].cdpStatus).toEqual({ key: 'onsale', label: '在售' })
+    expect(result.newCdpItems[0].newCapture).toBe(true)
     expect(result.missingCount).toBe(0)
+  })
+
+  it('fills new CDP item thumbnails from discovered events', () => {
+    const result = buildVitalityStatus(
+      [item('a')],
+      shopStatus(['a', 'new-1']),
+      [
+        {
+          item_id: 'new-1',
+          type: 'discovered',
+          occurred_at: '2026-12-01T08:30:00+08:00',
+          data: { title: '新品', picUrl: 'https://img.alicdn.com/x.jpg' },
+        },
+      ],
+    )
+
+    expect(result.newCdpItems[0].title).toBe('cdp new-1')
+    expect(result.newCdpItems[0].picUrl).toBe('https://img.alicdn.com/x.jpg')
   })
 
   it('does not mark every item as missing when no complete snapshot exists', () => {
