@@ -172,13 +172,8 @@ const missingDays = computed(() => {
       METRIC_KEYS.every((key) => entry[key] === null),
   ).length
 })
-const actionDays = computed(() =>
-  Object.entries(dayEvents.value.byDay)
-    .filter(([, bucket]) => bucket.actions.length)
-    .map(([day]) => day)
-    .sort(),
-)
-const defaultDay = computed(() => actionDays.value.at(-1) || latestDataDay.value || '')
+const eventDays = computed(() => Object.keys(dayEvents.value.byDay).sort())
+const defaultDay = computed(() => eventDays.value.at(-1) || latestDataDay.value || '')
 const selected = computed(() => selectedDay.value || defaultDay.value)
 const context = computed(() =>
   selected.value ? dayContext(series.value, selected.value, new Date()) : null,
