@@ -14,6 +14,7 @@ const loading = ref(true)
 const error = ref('')
 const snapshots = ref([])
 const capture = ref(null)
+const importHistory = ref(null)
 
 // CDP 抓取分项：固定顺序，与本地控制台同一模型
 const STEP_ORDER = ['orders', 'status', 'events', 'metrics', 'shopMetrics', 'vitality']
@@ -85,6 +86,7 @@ async function load() {
     ])
     snapshots.value = snaps
     capture.value = hb?.payload?.capture || null
+    importHistory.value = hb?.payload?.importHistory || null
   } catch (err) {
     error.value = err?.message || '读取数据中心失败'
   } finally {
@@ -169,40 +171,45 @@ onMounted(load)
 
     <section class="apple-card">
       <p class="text-sm font-bold text-gray-800">Excel 导入历史</p>
-      <div class="mt-3 overflow-x-auto">
-        <table class="apple-table">
-          <thead>
-            <tr>
-              <th>文件</th>
-              <th>导入时间</th>
-              <th>覆盖日期</th>
-              <th>行数</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in snapshots" :key="row.id || row.fetched_at">
-              <td class="max-w-[260px] truncate" :title="row.source_file">{{ row.source_file || '—' }}</td>
-              <td>{{ formatTime(row.fetched_at) }}</td>
-              <td>
-                <span v-if="row.window_start">{{ row.window_start }} ~ {{ row.window_end }}</span>
-                <span v-else class="text-gray-400">旧数据（无覆盖日期）</span>
-              </td>
-              <td>{{ row.item_count ?? '—' }}</td>
-              <td>
-                <span
-                  class="rounded px-2 py-0.5 text-[10px] font-bold"
-                  :class="row.deleted_at ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'"
-                >
-                  {{ row.deleted_at ? '已删除' : '有效' }}
-                </span>
-              </td>
-            </tr>
-            <tr v-if="!snapshots.length">
-              <td colspan="5" class="py-8 text-center text-sm text-gray-400">暂无导入记录</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <p class="mb-1 text-xs font-bold text-gray-500">商品活力</p>
+          <ul v-if="importHistory?.vitality?.length" class="space-y-1">
+            <li
+              v-for="(entry, idx) in importHistory.vitality"
+              :key="idx"
+              class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+            >
+              <span class="font-mono text-gray-400">{{ formatTime(entry.at) }}</span>
+              <span
+                class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                :class="entry.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'"
+              >{{ entry.ok ? '成功' : '失败' }}</span>
+              <span class="truncate text-gray-600" :title="entry.file">{{ entry.file }}</span>
+              <span class="text-gray-400">{{ entry.message }}</span>
+            </li>
+          </ul>
+          <p v-else class="text-xs text-gray-400">暂无活力导入记录。</p>
+        </div>
+        <div>
+          <p class="mb-1 text-xs font-bold text-gray-500">促销报表</p>
+          <ul v-if="importHistory?.promo?.length" class="space-y-1">
+            <li
+              v-for="(entry, idx) in importHistory.promo"
+              :key="idx"
+              class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+            >
+              <span class="font-mono text-gray-400">{{ formatTime(entry.at) }}</span>
+              <span
+                class="rounded px-1.5 py-0.5 text-[10px] font-bold"
+                :class="entry.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'"
+              >{{ entry.ok ? '成功' : '失败' }}</span>
+              <span class="truncate text-gray-600" :title="entry.file">{{ entry.file }}</span>
+              <span class="text-gray-400">{{ entry.message }}</span>
+            </li>
+          </ul>
+          <p v-else class="text-xs text-gray-400">暂无促销导入记录。</p>
+        </div>
       </div>
     </section>
   </div>
