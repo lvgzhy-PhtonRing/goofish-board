@@ -96,6 +96,15 @@ function formatDelta(record) {
   return record.delta
 }
 
+// 方向箭头：升 ↑（绿）、降 ↓（红）、持平 →（灰）。色弱也能一眼看出升降。
+function deltaArrow(record) {
+  const value = parsePercent(record?.delta)
+  if (!record?.delta || record.delta === '-') return ''
+  if (value > 0) return '↑'
+  if (value < 0) return '↓'
+  return '→'
+}
+
 function deltaTone(record) {
   const value = parsePercent(record?.delta)
   if (!record?.delta || record.delta === '-') return 'text-gray-400'
@@ -187,6 +196,11 @@ onMounted(load)
           <p class="mt-2 text-2xl font-black tabular-nums text-gray-900">{{ formatValue(card.record) }}</p>
           <p class="mt-1 text-[11px] text-gray-400">
             {{ prevLabel }} {{ formatPrev(card.record) }}
+            <i
+              v-if="deltaArrow(card.record)"
+              class="fa-solid ml-0.5"
+              :class="deltaArrow(card.record) === '↑' ? 'fa-arrow-trend-up' : deltaArrow(card.record) === '↓' ? 'fa-arrow-trend-down' : 'fa-arrow-right'"
+            />
             <span class="ml-1 font-semibold" :class="deltaTone(card.record)">{{ formatDelta(card.record) }}</span>
           </p>
         </div>
@@ -198,6 +212,11 @@ onMounted(load)
           <p class="mt-2 text-2xl font-black tabular-nums text-gray-900">{{ formatValue(card.record) }}</p>
           <p class="mt-1 text-[11px] text-gray-400">
             {{ prevLabel }} {{ formatPrev(card.record) }}
+            <i
+              v-if="deltaArrow(card.record)"
+              class="fa-solid ml-0.5"
+              :class="deltaArrow(card.record) === '↑' ? 'fa-arrow-trend-up' : deltaArrow(card.record) === '↓' ? 'fa-arrow-trend-down' : 'fa-arrow-right'"
+            />
             <span class="ml-1 font-semibold" :class="deltaTone(card.record)">{{ formatDelta(card.record) }}</span>
           </p>
         </div>
