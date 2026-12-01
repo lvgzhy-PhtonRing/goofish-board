@@ -1,9 +1,11 @@
 <script setup>
 // 统一「数据来源」条：网页看板各内容页共用，避免各页自说自话。
-// 固定三项来源 + 可信度：CDP01 订单 / CDP02 在售清单 / 活力EXCEL。
+// 固定三项来源 + 可信度：CDP01 订单 / CDP02 在售清单 / IMP01 活力EXCEL。
+// 胶囊配色复用 captureBadges（与抓取分项一致）。
 import { onMounted, ref } from 'vue'
 import { fetchHeartbeat, fetchLatestSnapshot } from '../services/automationApi.js'
 import { formatDateTime } from '../services/beijingTime.js'
+import { pillClass } from '../services/captureBadges.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -36,11 +38,23 @@ onMounted(load)
 </script>
 
 <template>
-  <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700">
-    <span class="font-semibold">来源：</span>
-    <span>CDP01 订单 更新 {{ fmt(stepAt('orders')) }}</span>
-    <span>· CDP02 在售清单 更新 {{ fmt(stepAt('status')) }}</span>
-    <span>· 活力EXCEL · 更新 {{ fmt(snapshot?.fetched_at) }}</span>
-    <span class="font-semibold">· 可信度：高（实时）</span>
+  <span class="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+    <span class="font-semibold text-gray-500">来源：</span>
+    <span class="inline-flex items-center gap-1">
+      <span class="rounded border px-1.5 py-0.5 text-[10px] font-black tracking-wider" :class="pillClass('CDP01')">CDP01</span>
+      <span class="font-semibold text-gray-700">订单</span>
+      <span class="text-gray-500">更新 {{ fmt(stepAt('orders')) }}</span>
+    </span>
+    <span class="inline-flex items-center gap-1">
+      <span class="rounded border px-1.5 py-0.5 text-[10px] font-black tracking-wider" :class="pillClass('CDP02')">CDP02</span>
+      <span class="font-semibold text-gray-700">在售清单</span>
+      <span class="text-gray-500">更新 {{ fmt(stepAt('status')) }}</span>
+    </span>
+    <span class="inline-flex items-center gap-1">
+      <span class="rounded border px-1.5 py-0.5 text-[10px] font-black tracking-wider" :class="pillClass('IMP01')">IMP01</span>
+      <span class="font-semibold text-gray-700">活力EXCEL</span>
+      <span class="text-gray-500">更新 {{ fmt(snapshot?.fetched_at) }}</span>
+    </span>
+    <span class="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">可信度：高（实时）</span>
   </span>
 </template>
