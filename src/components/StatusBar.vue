@@ -68,7 +68,7 @@ const capture = computed(() => heartbeat.value?.payload?.capture || null)
 const captureSteps = computed(() => {
   const cs = capture.value
   if (!cs?.steps) return []
-  return ['orders', 'status', 'events', 'metrics', 'shopMetrics']
+  return ['orders', 'status', 'events', 'metrics', 'shopMetrics', 'vitality']
     .filter((key) => cs.steps[key])
     .map((key) => ({
       key,
