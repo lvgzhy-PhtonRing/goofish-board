@@ -116,9 +116,6 @@ onMounted(load)
   <div class="mx-auto w-full max-w-[1440px] space-y-5 pb-10">
     <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
       <div>
-        <div class="mb-1 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-gray-400">
-          <span class="h-2 w-2 rounded-full bg-primary"></span>分析
-        </div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">分析中心</h1>
         <p class="mt-1 max-w-3xl text-sm text-gray-500">
           我做的动作有没有用？结果为相关性参考，已做对照校正。

@@ -211,7 +211,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-[1100px] space-y-5">
+  <div class="mx-auto w-full max-w-[1440px] space-y-5">
     <PendingPanel
       :config="config"
       :session="session"
