@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { fetchShopMetrics } from '../../services/automationApi.js'
 import { formatDateTime } from '../../services/beijingTime.js'
-import { sourceMeta } from '../../services/dataSources.js'
+import DataSourceBar from '../../components/DataSourceBar.vue'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -184,9 +184,7 @@ onMounted(load)
         <span v-if="shopFreshness" class="rounded-md px-2 py-0.5 font-semibold" :class="shopFreshness.tone">
           {{ shopFreshness.label }}
         </span>
-        <span class="rounded-md px-2 py-0.5" :class="sourceMeta('cdp').badge">
-          来源：{{ sourceMeta('cdp').label }} · 可信度：{{ staleDays !== null && staleDays >= 2 ? '低（陈旧快照）' : sourceMeta('cdp').confidence }}
-        </span>
+        <DataSourceBar :config="config" :session="session" :on-session="onSession" />
         <span class="ml-auto">共 {{ records.length }} 次记录</span>
       </div>
 

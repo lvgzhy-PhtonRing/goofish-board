@@ -4,7 +4,7 @@ import { fetchEvents, fetchLatestSnapshot, fetchShopStatus } from '../../service
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
-import { sourceMeta } from '../../services/dataSources.js'
+import DataSourceBar from '../../components/DataSourceBar.vue'
 import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
 import ProductThumb from '../../components/ProductThumb.vue'
@@ -280,9 +280,7 @@ onMounted(load)
         <span :class="complete ? 'text-success' : 'text-warning'">
           {{ complete ? '完整' : '不完整（部分页未抓满）' }}
         </span>
-        <span class="rounded-md px-2 py-0.5" :class="sourceMeta('excel').badge">
-          来源：{{ sourceMeta('excel').label }} · 可信度：{{ sourceMeta('excel').confidence }}
-        </span>
+        <DataSourceBar :config="config" :session="session" :on-session="onSession" />
         <span v-if="snapshotRange" class="rounded-md bg-gray-100 px-2 py-0.5 text-gray-600">
           覆盖 {{ snapshotRange.window_start }} ~ {{ snapshotRange.window_end }}
         </span>

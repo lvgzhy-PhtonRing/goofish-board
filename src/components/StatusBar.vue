@@ -9,7 +9,6 @@ import {
 } from '../services/automationApi.js'
 import { deriveCaptureStatus, startOfTodayIso } from '../services/captureCommands.js'
 import { formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
-import { stepCode, pillClass, statusDot, stepStatus } from '../services/captureBadges.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -65,23 +64,6 @@ const lastCaptureAt = computed(() => heartbeat.value?.payload?.last_success_at |
 
 // 统一抓取分项状态（与本地控制台同一模型）
 const capture = computed(() => heartbeat.value?.payload?.capture || null)
-const captureSteps = computed(() => {
-  const cs = capture.value
-  if (!cs?.steps) return []
-  return ['orders', 'status', 'events', 'metrics', 'shopMetrics', 'vitality']
-    .filter((key) => cs.steps[key])
-    .map((key) => ({
-      key,
-      code: stepCode(cs.steps[key].code, key),
-      status: stepStatus({ ok: cs.steps[key].ok, skipped: cs.steps[key].skipped, has: true }),
-      ok: Boolean(cs.steps[key].ok),
-      skipped: Boolean(cs.steps[key].skipped),
-      label: cs.steps[key].label || key,
-      detail: cs.steps[key].detail || '',
-      updatedAt: cs.steps[key].updatedAt || '',
-      lastSuccessAt: cs.steps[key].lastSuccessAt || '',
-    }))
-})
 const captureTone = computed(() => {
   const overall = capture.value?.overall
   if (overall === 'success') return 'text-emerald-600'
@@ -212,31 +194,6 @@ onUnmounted(stopPolling)
           <i class="fa-solid fa-arrows-rotate" />刷新状态
         </button>
       </div>
-    </div>
-
-    <div
-      v-if="captureSteps.length"
-      class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-[11px]"
-    >
-      <span class="font-bold text-gray-500">抓取分项</span>
-      <span
-        v-for="step in captureSteps"
-        :key="step.key"
-        class="flex items-center gap-1.5"
-        :title="step.detail"
-      >
-        <span
-          class="rounded border px-1.5 py-0.5 text-[10px] font-black tracking-wider"
-          :class="pillClass(step.code)"
-        >{{ step.code }}</span>
-        <span class="font-semibold text-gray-700">{{ step.label }}</span>
-        <span class="h-2 w-2 rounded-full" :class="statusDot(step.status)"></span>
-        <span :class="step.skipped ? 'text-gray-400' : step.ok ? 'text-emerald-600' : 'text-rose-600'">{{ step.skipped ? '跳过' : step.ok ? '成功' : '失败' }}</span>
-        <span class="text-gray-400">{{ formatTime(step.updatedAt) }}</span>
-        <span v-if="step.lastSuccessAt && step.lastSuccessAt !== step.updatedAt" class="text-gray-400">
-          （最后成功 {{ formatTime(step.lastSuccessAt) }}）
-        </span>
-      </span>
     </div>
 
     <div
