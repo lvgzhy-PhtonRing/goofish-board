@@ -24,6 +24,23 @@ const products = computed(() => current.value?.products || {})
 const funnel = computed(() => current.value?.funnel || {})
 const distributions = computed(() => current.value?.distributions || {})
 
+// 全店数据陈旧度：与「经营指标」是两套数据，避免把旧快照误读为实时
+const staleDays = computed(() => {
+  const at = latest.value?.captured_at
+  if (!at) return null
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return null
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  return Math.max(0, Math.round((day(new Date()) - day(date)) / 86_400_000))
+})
+const shopFreshness = computed(() => {
+  const days = staleDays.value
+  if (days === null) return null
+  if (days >= 2) return { label: `数据已 ${days} 天未更新`, tone: 'bg-rose-50 text-rose-700' }
+  if (days === 1) return { label: '数据为昨日快照', tone: 'bg-amber-50 text-amber-700' }
+  return { label: '数据为今日快照', tone: 'bg-emerald-50 text-emerald-700' }
+})
+
 const overviewCards = computed(() => [
   '商品访问次数', '商品访问人数', '商品曝光次数', '商品曝光人数',
   '商品浏览次数', '商品浏览人数', '支付笔数', '支付金额（元）',
@@ -155,8 +172,11 @@ onMounted(load)
       <div v-else class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-500">
         <span><i class="fa-regular fa-clock mr-1" />抓取时间：{{ formatDateTime(latest.captured_at) }}</span>
         <span class="text-success"><i class="fa-solid fa-circle-check mr-1" />抓取完整</span>
+        <span v-if="shopFreshness" class="rounded-md px-2 py-0.5 font-semibold" :class="shopFreshness.tone">
+          {{ shopFreshness.label }}
+        </span>
         <span class="rounded-md px-2 py-0.5" :class="sourceMeta('cdp').badge">
-          来源：{{ sourceMeta('cdp').label }} · 可信度：{{ sourceMeta('cdp').confidence }}
+          来源：{{ sourceMeta('cdp').label }} · 可信度：{{ staleDays !== null && staleDays >= 2 ? '低（陈旧快照）' : sourceMeta('cdp').confidence }}
         </span>
         <span class="ml-auto">共 {{ records.length }} 次记录</span>
       </div>
