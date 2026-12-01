@@ -224,7 +224,7 @@ onMounted(load)
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">店铺动态</h1>
         <p class="mt-1 text-sm text-gray-500">
-          上新、改价、成交、下架与重新上新的历史流水线；可与全店数据、商品活力交叉分析。
+          上新、改价、成交、下架与重新上新的历史流水线；可与全店快照、商品活力交叉分析。
         </p>
       </div>
       <div class="flex items-center gap-2">

@@ -24,7 +24,7 @@ const products = computed(() => current.value?.products || {})
 const funnel = computed(() => current.value?.funnel || {})
 const distributions = computed(() => current.value?.distributions || {})
 
-// 全店数据陈旧度：与「经营指标」是两套数据，避免把旧快照误读为实时
+// 全店快照陈旧度：与「每日趋势」是两套数据，避免把旧快照误读为实时
 const staleDays = computed(() => {
   const at = latest.value?.captured_at
   if (!at) return null
@@ -108,7 +108,7 @@ async function load() {
   try {
     records.value = (await fetchShopMetrics(props.config, props.session, props.onSession || undefined)) || []
   } catch (err) {
-    error.value = err?.message || '读取全店数据失败'
+    error.value = err?.message || '读取全店快照失败'
   } finally {
     loading.value = false
   }
@@ -121,9 +121,9 @@ onMounted(load)
   <div class="mx-auto w-full max-w-[1440px] space-y-5">
     <header class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
       <div>
-        <h1 class="text-2xl font-black tracking-tight text-gray-900">全店数据</h1>
+        <h1 class="text-2xl font-black tracking-tight text-gray-900">全店快照</h1>
         <p class="mt-1 text-sm text-gray-500">
-          卖家数据总览的本地留存：每次在本地程序点「抓取全店数据」，这里即可按天对比分析。
+          卖家数据总览的本地留存：每次在本地程序点「抓取全店快照」，这里即可按天对比分析。
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -148,12 +148,12 @@ onMounted(load)
       {{ error }}
     </section>
     <section v-else-if="loading" class="apple-card text-center text-sm text-gray-400">
-      <i class="fa-solid fa-circle-notch mr-2 animate-spin" />正在读取全店数据…
+      <i class="fa-solid fa-circle-notch mr-2 animate-spin" />正在读取全店快照…
     </section>
     <section v-else-if="!latest" class="apple-card text-center">
       <i class="fa-solid fa-chart-line mb-3 text-3xl text-gray-300" />
-      <p class="font-semibold text-gray-700">暂无全店数据</p>
-      <p class="mt-1 text-sm text-gray-500">请在本地 goofish 程序「商品活力」页点击「抓取全店数据」。</p>
+      <p class="font-semibold text-gray-700">暂无全店快照</p>
+      <p class="mt-1 text-sm text-gray-500">请在本地 goofish 程序「商品活力」页点击「抓取全店快照」。</p>
     </section>
 
     <template v-else>

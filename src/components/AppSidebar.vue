@@ -10,7 +10,7 @@ const appVersion = __APP_VERSION__
 
 const items = [
   { id: 'trend', name: '经营趋势', icon: 'fa-solid fa-chart-area' },
-  { id: 'shop', name: '全店数据', icon: 'fa-solid fa-chart-line' },
+  { id: 'shop', name: '全店快照', icon: 'fa-solid fa-chart-line' },
   { id: 'vitality', name: '商品活力', icon: 'fa-solid fa-chart-simple' },
   { id: 'republish', name: '重发看板', icon: 'fa-solid fa-rotate' },
   { id: 'promo', name: '促销管理', icon: 'fa-solid fa-bullhorn' },
