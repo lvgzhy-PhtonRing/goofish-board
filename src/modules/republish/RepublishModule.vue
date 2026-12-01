@@ -882,13 +882,17 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <footer class="flex flex-col gap-2 border-t border-gray-200 pt-3 text-[11px] text-gray-400 sm:flex-row sm:justify-between">
-      <span class="flex flex-wrap items-center gap-2">
-        <span>诊断数据：{{ sourceMeta('excel').label }}（{{ dataStatus?.range === '7' ? '近 7 天' : '—' }} · {{ dataStatus?.complete ? '完整' : '不完整' }}）</span>
-        <DataSourceBar :config="config" :session="session" :on-session="onSession" />
+    <footer class="border-t border-gray-200 pt-3">
+      <DataSourceBar
+        :config="config"
+        :session="session"
+        :on-session="onSession"
+        :range="dataStatus?.range === '7' ? '近7天' : '—'"
+        :notes="dataStatus && !dataStatus.complete ? ['诊断数据不完整'] : []"
+      />
+      <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-gray-400">
         <span class="rounded px-1.5 py-0.5 font-bold" :class="sourceMeta('user').badge">打卡：{{ sourceMeta('user').label }}（{{ sourceMeta('user').confidence }}）</span>
-      </span>
-      <span>数据时间：{{ formatDate(dataStatus?.fetched_at) }}</span>
+      </div>
     </footer>
 
 

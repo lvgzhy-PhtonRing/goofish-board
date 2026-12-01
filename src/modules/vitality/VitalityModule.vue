@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
-import { fetchEvents, fetchLatestSnapshot, fetchShopStatus } from '../../services/automationApi.js'
+import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
@@ -20,7 +20,6 @@ const error = ref('')
 const payload = ref(null)
 const shopStatus = ref(null)
 const events = ref([])
-const snapshotRange = ref(null)
 const openProduct = inject('openProduct', null)
 const sortKey = ref('exposure')
 const sortDir = ref('desc')
@@ -128,10 +127,20 @@ const items = computed(() => {
   return list
 })
 
-const fetchedAt = computed(() => payload.value?.fetched_at || '—')
 const range = computed(() => `近${payload.value?.range || '7'}天`)
 const complete = computed(() => payload.value?.complete !== false)
 const count = computed(() => items.value.length)
+
+// 第一行「备注」：只放异常提示，正常时不占位
+const vitalityNotes = computed(() => {
+  const notes = []
+  if (!complete.value) notes.push('不完整（部分页未抓满）')
+  if (statusStale.value) notes.push('状态可能过时')
+  if (statusAvailable.value && vitalityStatus.value.newCdpCount) {
+    notes.push(`CDP 新品 ${vitalityStatus.value.newCdpCount} 件未进 Excel`)
+  }
+  return notes
+})
 
 const visibleColumns = computed(() => {
   const isBlank = (value) =>
@@ -221,18 +230,16 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [{ payload: row }, status, eventRows, snapshot] = await Promise.all([
+    const [{ payload: row }, status, eventRows] = await Promise.all([
       loadRow(props.config, 'goofish_vitality', props.session, {
         onSession: props.onSession || undefined,
       }),
       fetchShopStatus(props.config, props.session, props.onSession || undefined).catch(() => null),
       fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
-      fetchLatestSnapshot(props.config, props.session, props.onSession || undefined).catch(() => null),
     ])
     payload.value = row
     shopStatus.value = status
     events.value = Array.isArray(eventRows) ? eventRows : []
-    snapshotRange.value = snapshot
   } catch (err) {
     error.value = err?.message || '读取商品活力失败'
   } finally {
@@ -253,6 +260,9 @@ onMounted(load)
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <span class="text-xs font-semibold text-gray-500">
+          共 {{ totalCount }} 件<span v-if="isSearching" class="ml-1 text-primary">（匹配 {{ count }} 件）</span>
+        </span>
         <input v-model="keyword" class="apple-input w-56" type="search" placeholder="搜索名称 / ID / 价格" />
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
@@ -274,35 +284,14 @@ onMounted(load)
     </section>
 
     <template v-else>
-      <div v-if="payload" class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-500">
-        <span><i class="fa-regular fa-clock mr-1" />数据时间：{{ fetchedAt }}</span>
-        <span>口径：{{ range }}</span>
-        <span :class="complete ? 'text-success' : 'text-warning'">
-          {{ complete ? '完整' : '不完整（部分页未抓满）' }}
-        </span>
-        <DataSourceBar :config="config" :session="session" :on-session="onSession" />
-        <span v-if="snapshotRange" class="rounded-md bg-gray-100 px-2 py-0.5 text-gray-600">
-          覆盖 {{ snapshotRange.window_start }} ~ {{ snapshotRange.window_end }}
-        </span>
-        <span v-if="statusStale" class="rounded-md bg-amber-50 px-2 py-0.5 text-amber-800">
-          状态可能过时
-        </span>
-        <span v-if="statusAvailable" class="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700">
-          CDP 在售 {{ vitalityStatus.cdpCount }} 件
-        </span>
-        <span v-if="statusAvailable" class="text-gray-400">
-          CDP 抓取 {{ shopStatus?.captured_at || '—' }}
-        </span>
-        <span v-else class="rounded-md bg-amber-50 px-2 py-0.5 text-amber-800">
-          {{ vitalityStatus.reason === 'EMPTY_SNAPSHOT' ? '最近一次在售清单为空，未用于判断状态' : '尚未抓取 CDP 在售清单' }}
-        </span>
-        <span v-if="statusAvailable && vitalityStatus.newCdpCount" class="rounded-md bg-sky-50 px-2 py-0.5 text-sky-700">
-          CDP 新品 {{ vitalityStatus.newCdpCount }} 件未进 Excel
-        </span>
-        <span class="ml-auto font-semibold text-gray-700">
-          共 {{ totalCount }} 件<span v-if="isSearching" class="ml-1 text-primary">（匹配 {{ count }} 件）</span>
-        </span>
-      </div>
+      <DataSourceBar
+        v-if="payload"
+        :config="config"
+        :session="session"
+        :on-session="onSession"
+        :range="range"
+        :notes="vitalityNotes"
+      />
 
       <div v-if="statusAvailable" class="flex flex-wrap items-center gap-2">
         <button

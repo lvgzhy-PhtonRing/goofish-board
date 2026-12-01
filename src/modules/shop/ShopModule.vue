@@ -178,15 +178,14 @@ onMounted(load)
         </div>
       </section>
 
-      <div v-else class="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-xs text-gray-500">
-        <span><i class="fa-regular fa-clock mr-1" />抓取时间：{{ formatDateTime(latest.captured_at) }}</span>
-        <span class="text-success"><i class="fa-solid fa-circle-check mr-1" />抓取完整</span>
-        <span v-if="shopFreshness" class="rounded-md px-2 py-0.5 font-semibold" :class="shopFreshness.tone">
-          {{ shopFreshness.label }}
-        </span>
-        <DataSourceBar :config="config" :session="session" :on-session="onSession" />
-        <span class="ml-auto">共 {{ records.length }} 次记录</span>
-      </div>
+      <DataSourceBar
+        v-else
+        :config="config"
+        :session="session"
+        :on-session="onSession"
+        :range="rangeKey === 'range1' ? '近1天' : '近7天'"
+        :notes="shopFreshness ? [shopFreshness.label] : []"
+      />
 
       <section class="grid grid-cols-2 gap-3 md:grid-cols-4">
         <div v-for="card in overviewCards" :key="card.label" class="apple-card p-4">
@@ -288,7 +287,10 @@ onMounted(load)
       </section>
 
       <section class="apple-card p-0">
-        <div class="border-b border-gray-100 px-5 py-3 text-sm font-bold text-gray-800">历史抓取</div>
+        <div class="flex items-center justify-between border-b border-gray-100 px-5 py-3 text-sm font-bold text-gray-800">
+          <span>历史抓取</span>
+          <span class="text-xs font-normal text-gray-400">共 {{ records.length }} 次</span>
+        </div>
         <div class="overflow-x-auto">
           <table class="apple-table min-w-[640px]">
             <thead>
