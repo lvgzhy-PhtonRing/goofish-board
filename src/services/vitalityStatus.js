@@ -98,10 +98,12 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     const data = event?.data || {}
     // 已付款的待发货/已发货/待收货都算售出；交易成功的历史/预定单不合成
     if (event?.type === 'sold' && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
+    const meta = metaById.get(itemId) || {}
     missingExtra.push({
       itemId,
-      title: data.title || '',
-      price: data.price || '',
+      title: data.title || meta.title || '',
+      price: data.price || meta.price || '',
+      picUrl: data.picUrl || meta.picUrl || '',
       cdpStatus: { key: event?.type === 'sold' ? 'sold' : 'offline', label: event?.type === 'sold' ? '售出' : '下架', event },
     })
   }

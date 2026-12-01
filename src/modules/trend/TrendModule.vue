@@ -87,6 +87,21 @@ const series = computed(() => {
   return to === lastDataDay ? base : buildDailySeries(dailyRows.value, base[0].day, to)
 })
 const mergedEvents = computed(() => mergeEvents(rawEvents.value))
+const eventMeta = computed(() => {
+  const map = new Map()
+  for (const event of mergedEvents.value || []) {
+    const itemId = String(event.item_id || '')
+    if (!itemId) continue
+    const data = event.data || {}
+    const prev = map.get(itemId) || {}
+    map.set(itemId, {
+      title: prev.title || data.title || '',
+      price: prev.price || data.price || '',
+      picUrl: prev.picUrl || data.picUrl || '',
+    })
+  }
+  return map
+})
 const dayEvents = computed(() =>
   buildDayEvents(mergedEvents.value, promos.value, promoStats.value, new Date()),
 )
@@ -196,6 +211,7 @@ const selectedCards = computed(() => {
       today: new Date(),
     })
     const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
+    const extraMeta = eventMeta.value.get(itemId) || {}
     const eventTitle = events
       .map((entry) => entry.data?.title)
       .find((title) => title)
@@ -207,8 +223,36 @@ const selectedCards = computed(() => {
       events,
       event,
       result,
-      title: meta?.title || eventTitle || '',
-      picUrl: meta?.picUrl || eventPic || '',
+      title: meta?.title || eventTitle || extraMeta.title || '',
+      picUrl: meta?.picUrl || eventPic || extraMeta.picUrl || '',
+    }
+  })
+})
+
+const selectedSoldCards = computed(() => {
+  if (!selected.value) return []
+  const list = dayEvents.value.byDay[selected.value]?.results || []
+  const groupsById = new Map()
+  for (const event of list) {
+    if (event.type !== 'sold') continue
+    const itemId = String(event.item_id || '')
+    if (!itemId) continue
+    if (!groupsById.has(itemId)) groupsById.set(itemId, [])
+    groupsById.get(itemId).push(event)
+  }
+  return [...groupsById.entries()].map(([itemId, events]) => {
+    const event = events[0]
+    const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
+    const extraMeta = eventMeta.value.get(itemId) || {}
+    const data = event.data || {}
+    return {
+      itemId,
+      events,
+      event,
+      title: meta?.title || extraMeta.title || data.title || '',
+      price: meta?.price || extraMeta.price || data.price || '',
+      picUrl: meta?.picUrl || extraMeta.picUrl || data.picUrl || '',
+      status: data.status || '',
     }
   })
 })
@@ -230,6 +274,10 @@ const selectedSummary = computed(() => {
   const parts = Object.entries(counts).map(
     ([type, count]) => `${TYPE_LABELS[type] || type} ${count} 件`,
   )
+  const soldResults = (dayEvents.value.byDay[selected.value]?.results || []).filter(
+    (event) => event.type === 'sold',
+  )
+  if (soldResults.length) parts.push(`售出 ${soldResults.length} 笔`)
   const promoCounts = {}
   for (const band of selectedPromoBands.value) {
     const label = band.label || '促销'
@@ -242,6 +290,7 @@ const selectedSummary = computed(() => {
 })
 const selectedItemIds = computed(() => {
   const ids = new Set(selectedCards.value.map((card) => card.itemId))
+  for (const card of selectedSoldCards.value) ids.add(card.itemId)
   for (const id of selectedPromoItems.value) ids.add(id)
   return [...ids].slice(0, 12)
 })
@@ -477,7 +526,7 @@ onMounted(load)
             />
           </button>
         </div>
-        <p v-if="!selectedCards.length && !selectedPromoCards.length" class="mt-3 text-xs text-gray-400">
+        <p v-if="!selectedCards.length && !selectedSoldCards.length && !selectedPromoCards.length" class="mt-3 text-xs text-gray-400">
           当天无关联商品事件
         </p>
         <div v-else class="mt-2 space-y-2">
@@ -530,6 +579,31 @@ onMounted(load)
             <p class="mt-1 text-[11px] font-semibold" :class="statusTone(card.result)">
               {{ statusText(card.result) }}
             </p>
+          </div>
+          <div
+            v-for="card in selectedSoldCards"
+            :key="`sold-${card.itemId}`"
+            class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2"
+          >
+            <div class="flex items-center gap-2">
+              <ProductThumb
+                :item-id="card.itemId"
+                :pic-url="card.picUrl"
+                :base="config.supabaseUrl"
+                :size="28"
+              />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-xs font-semibold text-gray-800">
+                  {{ card.title || card.itemId }}
+                </p>
+                <p class="text-[10px] font-semibold text-emerald-700">
+                  售出{{ card.status ? ` · ${card.status}` : '' }}{{ card.price ? ` · ¥${card.price}` : '' }}
+                </p>
+              </div>
+              <button class="btn btn-outline btn-xs" @click="openProduct && openProduct(card.itemId)">
+                详情
+              </button>
+            </div>
           </div>
         </div>
       </div>

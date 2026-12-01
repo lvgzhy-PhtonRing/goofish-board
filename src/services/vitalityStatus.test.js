@@ -91,6 +91,32 @@ describe('buildVitalityStatus', () => {
     expect(result.newCdpItems[0].picUrl).toBe('https://img.alicdn.com/x.jpg')
   })
 
+  it('fills missing sold row title/price/pic from other events', () => {
+    const result = buildVitalityStatus(
+      [item('a')],
+      shopStatus(['a']),
+      [
+        {
+          item_id: 'sold-1',
+          type: 'sold',
+          occurred_at: '2026-11-30T19:07:00+08:00',
+          data: { status: '待发货', title: '', price: '' },
+        },
+        {
+          item_id: 'sold-1',
+          type: 'repost',
+          occurred_at: '2026-11-23T14:40:00+08:00',
+          data: { title: '风火轮运输车队', price: '68.00', picUrl: 'https://img.alicdn.com/a.jpg' },
+        },
+      ],
+    )
+
+    const row = result.missingExtra.find((entry) => entry.itemId === 'sold-1')
+    expect(row.title).toBe('风火轮运输车队')
+    expect(row.price).toBe('68.00')
+    expect(row.picUrl).toBe('https://img.alicdn.com/a.jpg')
+  })
+
   it('counts paid awaiting-shipment/收货 sold items but not 交易成功 history', () => {
     const result = buildVitalityStatus(
       [item('a')],
