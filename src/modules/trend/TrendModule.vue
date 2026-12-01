@@ -250,7 +250,7 @@ const selectedSoldCards = computed(() => {
       events,
       event,
       title: meta?.title || extraMeta.title || data.title || '',
-      price: meta?.price || extraMeta.price || data.price || '',
+      price: data.amount || meta?.price || extraMeta.price || data.price || '',
       picUrl: meta?.picUrl || extraMeta.picUrl || data.picUrl || '',
       status: data.status || '',
     }

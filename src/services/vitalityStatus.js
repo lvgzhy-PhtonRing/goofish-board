@@ -102,7 +102,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     missingExtra.push({
       itemId,
       title: data.title || meta.title || '',
-      price: data.price || meta.price || '',
+      price: data.amount || data.price || meta.price || '',
       picUrl: data.picUrl || meta.picUrl || '',
       cdpStatus: { key: event?.type === 'sold' ? 'sold' : 'offline', label: event?.type === 'sold' ? '售出' : '下架', event },
     })
