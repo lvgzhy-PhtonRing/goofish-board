@@ -16,7 +16,7 @@ const props = defineProps({
   onSession: { type: Function, default: null },
 })
 
-const tab = ref('wuyou')
+const tab = ref('polish')
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')

@@ -80,6 +80,15 @@ const typeColors = {
 
 const enriched = computed(() => {
   const text = keyword.value.trim().toLowerCase()
+  // 同一商品跨事件互相补图：部分事件（如订单售出）自带 picUrl 为空，
+  // 用该商品任一事件的配图兜底，避免占位图标。
+  const picByItem = new Map()
+  for (const event of events.value) {
+    const id = String(event.item_id || '')
+    if (!id || picByItem.has(id)) continue
+    const pic = String(event.data?.picUrl || '')
+    if (pic) picByItem.set(id, pic)
+  }
   return events.value
     .filter((event) => {
       if (typeFilter.value !== 'all' && event.type !== typeFilter.value) return false
@@ -94,7 +103,7 @@ const enriched = computed(() => {
         ...event,
         title: event.data?.title || meta.title || '',
         price: event.data?.price || event.data?.amount || meta.price || '',
-        picUrl: event.data?.picUrl || meta.picUrl || '',
+        picUrl: event.data?.picUrl || meta.picUrl || picByItem.get(String(event.item_id || '')) || '',
       }
     })
 })
