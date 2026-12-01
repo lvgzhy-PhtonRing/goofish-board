@@ -9,6 +9,7 @@ import {
 } from '../services/automationApi.js'
 import { deriveCaptureStatus, startOfTodayIso } from '../services/captureCommands.js'
 import { formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
+import { stepCode, pillClass, statusDot, stepStatus } from '../services/captureBadges.js'
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -71,7 +72,10 @@ const captureSteps = computed(() => {
     .filter((key) => cs.steps[key])
     .map((key) => ({
       key,
+      code: stepCode(cs.steps[key].code, key),
+      status: stepStatus({ ok: cs.steps[key].ok, skipped: cs.steps[key].skipped, has: true }),
       ok: Boolean(cs.steps[key].ok),
+      skipped: Boolean(cs.steps[key].skipped),
       label: cs.steps[key].label || key,
       detail: cs.steps[key].detail || '',
       updatedAt: cs.steps[key].updatedAt || '',
@@ -221,9 +225,13 @@ onUnmounted(stopPolling)
         class="flex items-center gap-1.5"
         :title="step.detail"
       >
-        <span class="h-2 w-2 rounded-full" :class="step.ok ? 'bg-emerald-500' : 'bg-rose-500'"></span>
+        <span
+          class="rounded border px-1.5 py-0.5 text-[10px] font-black tracking-wider"
+          :class="pillClass(step.code)"
+        >{{ step.code }}</span>
         <span class="font-semibold text-gray-700">{{ step.label }}</span>
-        <span :class="step.ok ? 'text-emerald-600' : 'text-rose-600'">{{ step.ok ? '成功' : '失败' }}</span>
+        <span class="h-2 w-2 rounded-full" :class="statusDot(step.status)"></span>
+        <span :class="step.skipped ? 'text-gray-400' : step.ok ? 'text-emerald-600' : 'text-rose-600'">{{ step.skipped ? '跳过' : step.ok ? '成功' : '失败' }}</span>
         <span class="text-gray-400">{{ formatTime(step.updatedAt) }}</span>
         <span v-if="step.lastSuccessAt && step.lastSuccessAt !== step.updatedAt" class="text-gray-400">
           （最后成功 {{ formatTime(step.lastSuccessAt) }}）
