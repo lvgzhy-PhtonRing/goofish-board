@@ -464,6 +464,14 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <DataSourceBar
+      :config="config"
+      :session="session"
+      :on-session="onSession"
+      :range="dataStatus?.range === '7' ? '近7天' : '—'"
+      :notes="dataStatus && !dataStatus.complete ? ['诊断数据不完整'] : []"
+    />
+
     <section v-if="dashboard?.ctr_lines" class="apple-card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs">
       <template v-if="dashboard.ctr_lines.available">
         <span class="font-bold text-gray-700">点击率阈值（本店分布）</span>
@@ -883,14 +891,7 @@ onUnmounted(() => {
     </section>
 
     <footer class="border-t border-gray-200 pt-3">
-      <DataSourceBar
-        :config="config"
-        :session="session"
-        :on-session="onSession"
-        :range="dataStatus?.range === '7' ? '近7天' : '—'"
-        :notes="dataStatus && !dataStatus.complete ? ['诊断数据不完整'] : []"
-      />
-      <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-gray-400">
+      <div class="flex flex-wrap items-center gap-2 text-[11px] text-gray-400">
         <span class="rounded px-1.5 py-0.5 font-bold" :class="sourceMeta('user').badge">打卡：{{ sourceMeta('user').label }}（{{ sourceMeta('user').confidence }}）</span>
       </div>
     </footer>
