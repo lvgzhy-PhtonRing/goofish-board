@@ -52,6 +52,39 @@ export function buildDailySeries(rows, from, to) {
   return series
 }
 
+/**
+ * 同商品多笔售出合并后的摘要：笔数（订单数）与合计金额。
+ * 金额是字符串（如 '375.00'），求和后保留两位；无任何金额时 totalAmount 为空。
+ */
+export function soldGroupSummary(events) {
+  let count = 0
+  let total = 0
+  let hasAmount = false
+  for (const event of events || []) {
+    count += 1
+    const amount = Number(event?.data?.amount)
+    if (Number.isFinite(amount) && amount > 0) {
+      total += amount
+      hasAmount = true
+    }
+  }
+  return { count, totalAmount: hasAmount ? total.toFixed(2) : '' }
+}
+
+/** itemId → { title, picUrl }：actions 优先、results（售出）兜底；title 与 picUrl 各自按先见者胜，空值由后见者补全。 */
+export function collectItemMeta(actions, results) {
+  const map = new Map()
+  for (const event of [...(actions || []), ...(results || [])]) {
+    const itemId = String(event?.item_id || '')
+    if (!itemId) continue
+    const existing = map.get(itemId) || { title: '', picUrl: '' }
+    const title = existing.title || event?.data?.title || ''
+    const picUrl = existing.picUrl || event?.data?.picUrl || ''
+    if (title || picUrl) map.set(itemId, { title, picUrl })
+  }
+  return map
+}
+
 /** 按事件日分组动作 / 促销 / 结果，并返回促销色带。 */
 export function buildDayEvents(mergedEvents, promotions = [], promoStats = [], today = new Date()) {
   const byDay = {}

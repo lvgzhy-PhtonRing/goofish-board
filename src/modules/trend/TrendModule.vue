@@ -8,7 +8,7 @@ import {
   fetchSnapshotSeries,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
-import { buildDailySeries, buildDayEvents, dayContext, METRIC_KEYS } from '../../engine/trend.js'
+import { buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, soldGroupSummary } from '../../engine/trend.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import { eventDay } from '../../services/events.js'
@@ -240,6 +240,7 @@ const selectedSoldCards = computed(() => {
     const meta = itemList.value.find((entry) => String(entry.itemId) === itemId)
     const extraMeta = eventMeta.value.get(itemId) || {}
     const data = event.data || {}
+    const summary = soldGroupSummary(events)
     return {
       itemId,
       events,
@@ -248,6 +249,8 @@ const selectedSoldCards = computed(() => {
       price: data.amount || meta?.price || extraMeta.price || data.price || '',
       picUrl: meta?.picUrl || extraMeta.picUrl || data.picUrl || '',
       status: data.status || '',
+      count: summary.count,
+      totalAmount: summary.totalAmount,
     }
   })
 })
@@ -290,17 +293,8 @@ const selectedItemIds = computed(() => {
   return [...ids].slice(0, 12)
 })
 const eventMetaByItem = computed(() => {
-  const map = new Map()
-  const list = dayEvents.value.byDay[selected.value]?.actions || []
-  for (const event of list) {
-    const itemId = String(event.item_id || '')
-    if (!itemId || map.has(itemId)) continue
-    map.set(itemId, {
-      title: event.data?.title || '',
-      picUrl: event.data?.picUrl || '',
-    })
-  }
-  return map
+  const bucket = dayEvents.value.byDay[selected.value] || { actions: [], results: [] }
+  return collectItemMeta(bucket.actions, bucket.results)
 })
 function thumbPic(itemId) {
   const id = String(itemId)
@@ -587,7 +581,10 @@ onMounted(load)
                   {{ card.title || card.itemId }}
                 </p>
                 <p class="text-[10px] font-semibold text-emerald-700">
-                  售出{{ card.status ? ` · ${card.status}` : '' }}{{ card.price ? ` · ¥${card.price}` : '' }}
+                  售出{{ card.status ? ` · ${card.status}` : '' }}{{ card.price ? ` · ¥${card.price}` : '' }}{{ card.count > 1 ? ` ×${card.count}` : '' }}
+                </p>
+                <p v-if="card.count > 1 && card.totalAmount" class="text-[10px] font-semibold text-emerald-700">
+                  合计 ¥{{ card.totalAmount }}
                 </p>
               </div>
               <button class="btn btn-outline btn-xs" @click="openProduct && openProduct(card.itemId)">

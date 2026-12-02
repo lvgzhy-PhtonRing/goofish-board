@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDailySeries, buildDayEvents, dayContext } from './trend.js'
+import { buildDailySeries, buildDayEvents, collectItemMeta, dayContext, soldGroupSummary } from './trend.js'
 
 function point(day, value = 100) {
   return {
@@ -107,5 +107,54 @@ describe('buildDayEvents', () => {
     expect(byDay['2026-11-23'].actions).toHaveLength(1)
     expect(byDay['2026-11-23'].results).toHaveLength(1)
     expect(byDay['2026-11-20'].actions).toHaveLength(1)
+  })
+})
+
+
+describe('soldGroupSummary（2026-12-02 道奇 ×2 事故回归：合并行不能丢数量）', () => {
+  it('counts orders and sums amounts across merged events', () => {
+    expect(
+      soldGroupSummary([
+        { data: { amount: '375.00' } },
+        { data: { amount: '375.00' } },
+      ]),
+    ).toEqual({ count: 2, totalAmount: '750.00' })
+  })
+
+  it('returns empty total when no amount present', () => {
+    expect(soldGroupSummary([{ data: {} }])).toEqual({ count: 1, totalAmount: '' })
+  })
+
+  it('handles single order', () => {
+    expect(soldGroupSummary([{ data: { amount: '125.00' } }])).toEqual({
+      count: 1,
+      totalAmount: '125.00',
+    })
+  })
+})
+
+describe('collectItemMeta（缩略条取不到售出商品图的事故回归）', () => {
+  it('indexes both actions and results; actions win, results fill gaps', () => {
+    const meta = collectItemMeta(
+      [
+        { item_id: 'a', data: { title: 'A', picUrl: 'a.jpg' } },
+        { item_id: 'b', data: { title: 'B 有标题无图' } },
+      ],
+      [
+        { item_id: 'b', data: { title: 'B', picUrl: 'b.jpg' } },
+        { item_id: 'c', data: { title: 'C', picUrl: 'c.jpg' } },
+      ],
+    )
+    expect(meta.get('a')).toEqual({ title: 'A', picUrl: 'a.jpg' })
+    expect(meta.get('b')).toEqual({ title: 'B 有标题无图', picUrl: 'b.jpg' })
+    expect(meta.get('c')).toEqual({ title: 'C', picUrl: 'c.jpg' })
+  })
+
+  it('skips empty entries so later results can fill', () => {
+    const meta = collectItemMeta(
+      [{ item_id: 'x', data: {} }],
+      [{ item_id: 'x', data: { title: 'X', picUrl: 'x.jpg' } }],
+    )
+    expect(meta.get('x')).toEqual({ title: 'X', picUrl: 'x.jpg' })
   })
 })
