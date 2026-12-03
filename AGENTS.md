@@ -35,5 +35,5 @@
 ## 相关项目（三端）
 - **本地程序（L）**：`../goofish/ai-goofish-monitor-master`（Python，抓取/导入/推送）
 - **云端（D）**：Supabase 项目 `goofish-board`（本项目 `docs/supabase/` 为建表脚本）
-- 开发任务包：`../goofish/ai-goofish-monitor-master/docs/开发任务包/`
+- 文档：`../goofish/ai-goofish-monitor-master/docs/开发任务包/`（mtop 接口参考、看板数据规格）；`docs/superpowers/specs/`、`plans/`（设计与实现记录）
 - 详细数据流与职责边界见 `docs/项目关系.md`。
