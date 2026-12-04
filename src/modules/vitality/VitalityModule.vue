@@ -74,7 +74,8 @@ const groupTabs = computed(() => {
   return [
     { key: 'all', label: '全部', count: totalCount.value },
     { key: 'onsale', label: '在售', count: onSaleCount.value },
-    { key: 'missing', label: '下架·售出', count: vitalityStatus.value.missingCount },
+    { key: 'offline', label: '下架', count: vitalityStatus.value.offlineCount },
+    { key: 'sold', label: '售出', count: vitalityStatus.value.soldCount },
   ]
 })
 
@@ -82,7 +83,10 @@ const items = computed(() => {
   // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
   // 提前合并，让关键词搜索与 tab 过滤都能作用
   const status = vitalityStatus.value
-  const extras = statusAvailable.value && activeGroup.value === 'missing' ? status.missingExtra || [] : []
+  const showExtras = statusAvailable.value && (activeGroup.value === 'offline' || activeGroup.value === 'sold')
+  const extras = showExtras
+    ? (activeGroup.value === 'offline' ? status.offlineExtras : status.soldExtras) || []
+    : []
   const extraRows = extras.map((extra) => ({ ...extra, metricsMissing: true }))
   const newRows = statusAvailable.value
     ? (status.newCdpItems || []).map((item) => ({ ...item, metricsMissing: true }))
@@ -100,9 +104,16 @@ const items = computed(() => {
   }
   if (statusAvailable.value && activeGroup.value !== 'all') {
     const onSale = status.onSaleIds
-    list = list.filter((item) =>
-      activeGroup.value === 'onsale' ? onSale.has(String(item.itemId || '')) : !onSale.has(String(item.itemId || '')),
-    )
+    list = list.filter((item) => {
+      const itemId = String(item.itemId || '')
+      const key = item.cdpStatus?.key || status.statusById.get(itemId)?.key
+      if (activeGroup.value === 'onsale') return onSale.has(itemId)
+      if (activeGroup.value === 'offline') {
+        return !onSale.has(itemId) && (key === 'offline' || key === 'missing')
+      }
+      if (activeGroup.value === 'sold') return !onSale.has(itemId) && key === 'sold'
+      return true
+    })
   }
   list = list.map((item) => {
     const exposure = parseNumber(item.exposure)
@@ -188,6 +199,8 @@ function statusTone(status) {
       return 'bg-red-50 text-red-700'
     case 'missing':
       return 'bg-amber-50 text-amber-800'
+    case 'reposted':
+      return 'bg-gray-100 text-gray-600'
     default:
       return 'bg-gray-100 text-gray-500'
   }

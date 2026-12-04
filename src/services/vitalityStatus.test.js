@@ -155,3 +155,72 @@ describe('buildVitalityStatus', () => {
     expect(result.statusById.get('b').key).toBe('unknown')
   })
 })
+
+
+describe('下架/售出拆分与重发关联（2026-12-04 需求）', () => {
+  it('splits offline and sold counts, including synthesized rows', () => {
+    const result = buildVitalityStatus(
+      [item('a'), item('b'), item('c')],
+      shopStatus(['a']),
+      [
+        { item_id: 'b', type: 'offline', occurred_at: '2026-12-02T10:00:00+08:00', data: {} },
+        { item_id: 'c', type: 'sold', occurred_at: '2026-12-02T11:00:00+08:00', data: { status: '待发货' } },
+        { item_id: 'x1', type: 'offline', occurred_at: '2026-12-02T12:00:00+08:00', data: { title: 'X1' } },
+        { item_id: 'x2', type: 'sold', occurred_at: '2026-12-02T13:00:00+08:00', data: { title: 'X2', status: '待发货' } },
+      ],
+    )
+
+    expect(result.offlineCount).toBe(2)
+    expect(result.soldCount).toBe(2)
+    expect(result.offlineExtras.map((entry) => entry.itemId)).toEqual(['x1'])
+    expect(result.soldExtras.map((entry) => entry.itemId)).toEqual(['x2'])
+    expect(result.missingCount).toBe(4)
+  })
+
+  it('treats a reposted old item as 已重发, not 下架', () => {
+    const result = buildVitalityStatus(
+      [item('old')],
+      shopStatus(['other']),
+      [
+        { item_id: 'old', type: 'offline', occurred_at: '2026-12-01T10:00:00+08:00', data: {} },
+        { item_id: 'new', type: 'repost', occurred_at: '2026-12-02T10:00:00+08:00', data: { oldItemId: 'old' } },
+      ],
+    )
+
+    expect(result.statusById.get('old').key).toBe('reposted')
+    expect(result.statusById.get('old').label).toBe('已重发')
+    expect(result.repostedCount).toBe(1)
+    expect(result.offlineCount).toBe(0)
+  })
+
+  it('keeps sold priority over repost linkage', () => {
+    const result = buildVitalityStatus(
+      [item('old')],
+      shopStatus(['other']),
+      [
+        { item_id: 'old', type: 'sold', occurred_at: '2026-12-01T10:00:00+08:00', data: {} },
+        { item_id: 'new', type: 'repost', occurred_at: '2026-12-02T10:00:00+08:00', data: { matched: 'old' } },
+      ],
+    )
+
+    expect(result.statusById.get('old').key).toBe('sold')
+    expect(result.soldCount).toBe(1)
+    expect(result.repostedCount).toBe(0)
+  })
+
+  it('shows a reposted new item in sold extras when it sells', () => {
+    const result = buildVitalityStatus(
+      [item('a')],
+      shopStatus(['a']),
+      [
+        { item_id: 'old1', type: 'offline', occurred_at: '2026-11-30T10:00:00+08:00', data: {} },
+        { item_id: 'new1', type: 'repost', occurred_at: '2026-12-01T10:00:00+08:00', data: { oldItemId: 'old1' } },
+        { item_id: 'new1', type: 'sold', occurred_at: '2026-12-02T10:00:00+08:00', data: { status: '待发货', title: '新品' } },
+      ],
+    )
+
+    expect(result.soldExtras.map((entry) => entry.itemId)).toEqual(['new1'])
+    expect(result.offlineCount).toBe(0)
+    expect(result.missingExtra.map((entry) => entry.itemId)).toEqual(['new1'])
+  })
+})

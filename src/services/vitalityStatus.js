@@ -48,6 +48,15 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     }
   }
 
+  // 重发关联：repost 事件指向的旧商品（oldItemId / matched）视为「已重发」，
+  // 不再计入下架候选（2026-12-04 需求：下架商品做关联重发后不算下架）。
+  const repostedOldIds = new Set()
+  for (const event of events || []) {
+    if (event?.type !== 'repost') continue
+    const oldId = String(event?.data?.oldItemId || event?.data?.matched || '')
+    if (oldId && oldId !== String(event?.item_id || '')) repostedOldIds.add(oldId)
+  }
+
   const statusById = new Map()
   for (const item of items || []) {
     const itemId = String(item?.itemId || '')
@@ -63,6 +72,10 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     const event = eventById.get(itemId)
     if (event?.type === 'sold') {
       statusById.set(itemId, { key: 'sold', label: '售出', event })
+      continue
+    }
+    if (repostedOldIds.has(itemId)) {
+      statusById.set(itemId, { key: 'reposted', label: '已重发' })
       continue
     }
     if (event?.type === 'offline') {
@@ -91,21 +104,27 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
   }
 
   const missingExtra = []
+  const offlineExtras = []
+  const soldExtras = []
   for (const [itemId, event] of eventById.entries()) {
     if (vitalityIds.has(itemId)) continue
     if (onSaleIds.has(itemId)) continue
+    if (repostedOldIds.has(itemId)) continue
     if (!withinRecent(event)) continue
     const data = event?.data || {}
     // 已付款的待发货/已发货/待收货都算售出；交易成功的历史/预定单不合成
     if (event?.type === 'sold' && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
     const meta = metaById.get(itemId) || {}
-    missingExtra.push({
+    const row = {
       itemId,
       title: data.title || meta.title || '',
       price: data.amount || data.price || meta.price || '',
       picUrl: data.picUrl || meta.picUrl || '',
       cdpStatus: { key: event?.type === 'sold' ? 'sold' : 'offline', label: event?.type === 'sold' ? '售出' : '下架', event },
-    })
+    }
+    missingExtra.push(row)
+    if (event?.type === 'sold') soldExtras.push(row)
+    else offlineExtras.push(row)
   }
 
   // 合成行：CDP 在售、但 Excel 尚未导出过的新品（通常 1-2 天后才进 Excel）
@@ -133,6 +152,18 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     : 0
   const missingCount = cdpAvailable ? missingVitalityCount + missingExtra.length : 0
 
+  // 下架/售出拆分计数（重发旧品不算下架，售出优先）
+  let offlineVitalityCount = 0
+  let soldVitalityCount = 0
+  let repostedCount = 0
+  for (const status of statusById.values()) {
+    if (status.key === 'offline' || status.key === 'missing') offlineVitalityCount += 1
+    else if (status.key === 'sold') soldVitalityCount += 1
+    else if (status.key === 'reposted') repostedCount += 1
+  }
+  const offlineCount = cdpAvailable ? offlineVitalityCount + offlineExtras.length : 0
+  const soldCount = cdpAvailable ? soldVitalityCount + soldExtras.length : 0
+
   return {
     cdpAvailable,
     reason,
@@ -142,6 +173,12 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     missingCount,
     missingVitalityCount,
     missingExtra,
+    offlineCount,
+    soldCount,
+    repostedCount,
+    offlineExtras,
+    soldExtras,
+    repostedOldIds,
     newCdpItems,
     newCdpCount: newCdpItems.length,
   }
