@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { makeXScale } from './axis.js'
-import { buildPromoMarks } from '../../engine/trend.js'
+import { mergePromoBands } from '../../engine/trend.js'
 
 const props = defineProps({
   series: { type: Array, default: () => [] },
@@ -51,7 +51,7 @@ const lastDay = computed(() => props.series.at(-1)?.day || '')
 
 const visibleBands = computed(() => {
   if (!props.series.length) return []
-  return props.bands
+  return mergePromoBands(props.bands)
     .filter(
       (band) =>
         band.startDay &&
@@ -93,7 +93,6 @@ function marksFor(key) {
 }
 
 const actionMarks = computed(() => marksFor('actions'))
-const promoMarks = computed(() => buildPromoMarks(props.series, props.bands))
 const resultMarks = computed(() =>
   props.series
     .map((point, index) => {
@@ -193,7 +192,7 @@ function selectPoint(point) {
         stroke="#ececec"
       />
 
-      <!-- 促销时间色带（超级擦亮 / 无忧卖），铺在擦亮行背景 -->
+      <!-- 促销时间色带：超级擦亮在条上显示「件数圈 + 标签」，无忧卖仅起点标签 -->
       <g v-for="(band, index) in visibleBands" :key="`band${index}`">
         <rect
           :x="band.x1"
@@ -203,27 +202,38 @@ function selectPoint(point) {
           rx="4"
           :fill="band.type === 'super_polish' ? '#fef3c7' : '#dbeafe'"
         />
+        <template v-if="band.type === 'super_polish'">
+          <circle
+            :cx="Math.max(band.x1 + 9, (band.x1 + band.x2) / 2 - 20)"
+            :cy="laneY('promo')"
+            r="9"
+            fill="#7c3aed"
+          />
+          <text
+            :x="Math.max(band.x1 + 9, (band.x1 + band.x2) / 2 - 20)"
+            :y="laneY('promo') + 4"
+            text-anchor="middle"
+            class="fill-white text-[9px] font-bold"
+          >
+            {{ band.itemIds.length }}
+          </text>
+          <text
+            :x="Math.max(band.x1 + 9, (band.x1 + band.x2) / 2 - 7)"
+            :y="laneY('promo') + 3"
+            text-anchor="start"
+            class="fill-gray-600 text-[9px]"
+          >
+            {{ band.label }}
+          </text>
+        </template>
         <text
-          v-if="band.type !== 'super_polish'"
+          v-else
           :x="band.x1 + 5"
           :y="laneY('promo') + 3"
           text-anchor="start"
           class="fill-gray-500 text-[8px]"
         >
           {{ band.label }}
-        </text>
-      </g>
-
-      <!-- 超级擦亮逐日徽章：区间覆盖该日的商品件数 -->
-      <g v-for="mark in promoMarks" :key="`promo${mark.day}`">
-        <circle :cx="x(mark.index)" :cy="laneY('promo')" r="9" fill="#7c3aed" />
-        <text
-          :x="x(mark.index)"
-          :y="laneY('promo') + 4"
-          text-anchor="middle"
-          class="fill-white text-[9px] font-bold"
-        >
-          {{ mark.count }}
         </text>
       </g>
 

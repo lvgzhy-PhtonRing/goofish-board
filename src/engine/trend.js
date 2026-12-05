@@ -137,22 +137,28 @@ export function buildDayEvents(mergedEvents, promotions = [], promoStats = [], t
   return { byDay, bands }
 }
 
-/** 每日超擦在擦件数：覆盖该日的 super_polish 区间按商品去重（真实推导，非均摊）。 */
-export function buildPromoMarks(series, bands) {
-  const marks = []
-  for (let index = 0; index < (series || []).length; index += 1) {
-    const day = series[index].day
-    const items = new Set()
-    for (const band of bands || []) {
-      if (band?.type !== 'super_polish' || !band.startDay || !band.endDay) continue
-      if (day < band.startDay || day > band.endDay) continue
-      for (const id of band.itemIds || []) {
-        if (id) items.add(String(id))
-      }
+/** 超级擦亮色带合并：相同起止区间的多行（多件商品）并成一条，件数按商品去重。 */
+export function mergePromoBands(bands) {
+  const grouped = new Map()
+  const others = []
+  for (const band of bands || []) {
+    if (!band || band.type !== 'super_polish' || !band.startDay || !band.endDay) {
+      if (band) others.push(band)
+      continue
     }
-    if (items.size > 0) marks.push({ day, index, type: 'super_polish', count: items.size })
+    const key = `${band.startDay}|${band.endDay}`
+    if (!grouped.has(key)) {
+      grouped.set(key, { ...band, itemIds: [] })
+    }
+    for (const id of band.itemIds || []) {
+      if (id) grouped.get(key).itemIds.push(String(id))
+    }
   }
-  return marks
+  const merged = [...grouped.values()].map((band) => ({
+    ...band,
+    itemIds: [...new Set(band.itemIds)],
+  }))
+  return [...merged, ...others]
 }
 
 function average(values) {

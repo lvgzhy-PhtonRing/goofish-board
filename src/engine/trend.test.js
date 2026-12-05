@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDailySeries,
   buildDayEvents,
-  buildPromoMarks,
   collectItemMeta,
   dayContext,
+  mergePromoBands,
   soldGroupSummary,
 } from './trend.js'
 
@@ -140,87 +140,44 @@ describe('soldGroupSummary（2026-12-02 道奇 ×2 事故回归：合并行不�
   })
 })
 
-describe('buildPromoMarks（超级擦亮逐日在擦件数：区间覆盖推导）', () => {
-  const series = ['2026-11-21', '2026-11-22', '2026-11-23', '2026-11-28'].map((day) => ({ day }))
-
-  it('区间内每一天都在擦：件数 = 覆盖该日的商品数', () => {
-    const bands = [
-      {
-        type: 'super_polish',
-        startDay: '2026-11-21',
-        endDay: '2026-11-23',
-        itemIds: ['1', '2'],
-      },
-    ]
-    expect(buildPromoMarks(series, bands)).toEqual([
-      { day: '2026-11-21', index: 0, type: 'super_polish', count: 2 },
-      { day: '2026-11-22', index: 1, type: 'super_polish', count: 2 },
-      { day: '2026-11-23', index: 2, type: 'super_polish', count: 2 },
-    ])
+describe('mergePromoBands（超级擦亮色带合并：相同区间并一条，件数按商品去重）', () => {
+  it('相同起止区间的多行合并为一条，itemIds 去重', () => {
+    const bands = Array.from({ length: 10 }, (_, i) => ({
+      type: 'super_polish',
+      startDay: '2026-11-21',
+      endDay: '2026-11-27',
+      itemIds: [String(i)],
+    }))
+    bands.push({
+      type: 'super_polish',
+      startDay: '2026-11-21',
+      endDay: '2026-11-27',
+      itemIds: ['0'], // 与已有行重复的商品
+    })
+    const merged = mergePromoBands(bands)
+    const polish = merged.filter((band) => band.type === 'super_polish')
+    expect(polish).toHaveLength(1)
+    expect(polish[0].itemIds).toHaveLength(10)
+    expect(polish[0].startDay).toBe('2026-11-21')
+    expect(polish[0].endDay).toBe('2026-11-27')
   })
 
-  it('不同日起始的区间逐日累加，区间外无徽章', () => {
+  it('不同区间保持独立（不去并不同起止的行）', () => {
     const bands = [
-      {
-        type: 'super_polish',
-        startDay: '2026-11-21',
-        endDay: '2026-11-23',
-        itemIds: Array.from({ length: 10 }, (_, i) => String(i)),
-      },
-      { type: 'super_polish', startDay: '2026-11-22', endDay: '2026-11-22', itemIds: ['a', 'b', 'c'] },
+      { type: 'super_polish', startDay: '2026-11-21', endDay: '2026-11-27', itemIds: ['a'] },
+      { type: 'super_polish', startDay: '2026-11-22', endDay: '2026-11-28', itemIds: ['b'] },
     ]
-    const marks = buildPromoMarks(series, bands)
-    expect(marks.find((mark) => mark.day === '2026-11-21')?.count).toBe(10)
-    expect(marks.find((mark) => mark.day === '2026-11-22')?.count).toBe(13)
-    expect(marks.find((mark) => mark.day === '2026-11-23')?.count).toBe(10)
-    expect(marks.find((mark) => mark.day === '2026-11-28')).toBeUndefined()
+    expect(mergePromoBands(bands)).toHaveLength(2)
   })
 
-  it('忽略非超级擦亮色带（无忧卖不产逐日徽章）', () => {
-    const bands = [
-      { type: 'wuyoumai', startDay: '2026-11-21', endDay: '2026-11-23', itemIds: ['1'] },
-    ]
-    expect(buildPromoMarks(series, bands)).toEqual([])
+  it('非超级擦亮色带原样保留', () => {
+    const wuyoumai = { type: 'wuyoumai', startDay: '2026-11-21', endDay: '2026-11-23', itemIds: ['1'] }
+    expect(mergePromoBands([wuyoumai])).toEqual([wuyoumai])
   })
 
-  it('itemIds 为空或缺失的区间不产徽章（不凭空造数）', () => {
-    const bands = [
-      { type: 'super_polish', startDay: '2026-11-21', endDay: '2026-11-22', itemIds: [] },
-      { type: 'super_polish', startDay: '2026-11-21', endDay: '2026-11-21' },
-    ]
-    expect(buildPromoMarks(series, bands)).toEqual([])
-  })
-
-  it('同一商品多行重叠区间按商品去重（在擦件数不重复计）', () => {
-    const bands = [
-      { type: 'super_polish', startDay: '2026-11-21', endDay: '2026-11-23', itemIds: ['a'] },
-      { type: 'super_polish', startDay: '2026-11-22', endDay: '2026-11-24', itemIds: ['a'] },
-      { type: 'super_polish', startDay: '2026-11-22', endDay: '2026-11-22', itemIds: ['b'] },
-    ]
-    const marks = buildPromoMarks(series, bands)
-    expect(marks.find((mark) => mark.day === '2026-11-21')?.count).toBe(1)
-    expect(marks.find((mark) => mark.day === '2026-11-22')?.count).toBe(2)
-    expect(marks.find((mark) => mark.day === '2026-11-23')?.count).toBe(1)
-  })
-
-  it('band 端点超出序列窗口时只统计窗口内的日', () => {
-    const bands = [
-      { type: 'super_polish', startDay: '2026-11-19', endDay: '2026-11-30', itemIds: ['a', 'b', 'c'] },
-    ]
-    const marks = buildPromoMarks(series, bands)
-    expect(marks.map((mark) => mark.day)).toEqual([
-      '2026-11-21',
-      '2026-11-22',
-      '2026-11-23',
-      '2026-11-28',
-    ])
-    expect(marks.every((mark) => mark.count === 3)).toBe(true)
-  })
-
-  it('空序列或空色带返回空数组', () => {
-    expect(buildPromoMarks([], [])).toEqual([])
-    expect(buildPromoMarks(series, [])).toEqual([])
-    expect(buildPromoMarks(null, null)).toEqual([])
+  it('空输入返回空数组', () => {
+    expect(mergePromoBands([])).toEqual([])
+    expect(mergePromoBands(null)).toEqual([])
   })
 })
 
