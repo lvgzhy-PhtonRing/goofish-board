@@ -137,6 +137,24 @@ export function buildDayEvents(mergedEvents, promotions = [], promoStats = [], t
   return { byDay, bands }
 }
 
+/** 每日超擦在擦件数：覆盖该日的 super_polish 区间按商品去重（真实推导，非均摊）。 */
+export function buildPromoMarks(series, bands) {
+  const marks = []
+  for (let index = 0; index < (series || []).length; index += 1) {
+    const day = series[index].day
+    const items = new Set()
+    for (const band of bands || []) {
+      if (band?.type !== 'super_polish' || !band.startDay || !band.endDay) continue
+      if (day < band.startDay || day > band.endDay) continue
+      for (const id of band.itemIds || []) {
+        if (id) items.add(String(id))
+      }
+    }
+    if (items.size > 0) marks.push({ day, index, type: 'super_polish', count: items.size })
+  }
+  return marks
+}
+
 function average(values) {
   return values.reduce((sum, value) => sum + value, 0) / values.length
 }

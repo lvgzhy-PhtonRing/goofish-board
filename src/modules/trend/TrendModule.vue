@@ -37,7 +37,6 @@ const itemList = ref([])
 const indicator = ref('exposure')
 const rangeKey = ref('30')
 const selectedDay = ref('')
-const showResults = ref(false)
 
 const groups = [
   { key: 'exposure', label: '曝光', pv: 'showPv', uv: 'showUv' },
@@ -438,10 +437,8 @@ onMounted(load)
           :day-events="dayEvents.byDay"
           :bands="dayEvents.bands"
           :selected="selected"
-          :show-results="showResults"
           :event-days="Object.keys(dayEvents.byDay)"
           @select="selectedDay = $event"
-          @toggle-results="showResults = !showResults"
         />
       </div>
     </section>
