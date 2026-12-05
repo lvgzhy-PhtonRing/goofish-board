@@ -23,11 +23,11 @@ const LANE_ORDER = [
   { key: 'price_change', label: '降价' },
   { key: 'edit', label: '编辑' },
   { key: 'repost', label: '重发' },
-  { key: 'title_change', label: '改标' },
-  { key: 'image_change', label: '换图' },
   { key: 'offline', label: '下架' },
   { key: 'result', label: '售出' },
 ]
+// 改标/换图视同编辑，落在编辑泳道
+const LANE_FOR_TYPE = { title_change: 'edit', image_change: 'edit' }
 const LANE_STEP = 24
 const LANE_TOP = 14
 const H = LANE_TOP + LANE_ORDER.length * LANE_STEP + 8
@@ -75,10 +75,11 @@ function marksFor(key) {
       const bucket = props.dayEvents[point.day]
       const list = bucket?.[key] || []
       if (!list.length) return null
-      // 按类型分组，每个类型独立一个徽章（落在自己的泳道上）
+      // 按泳道分组（改标/换图并入编辑），每个泳道独立一个徽章
       const counts = new Map()
       for (const entry of list) {
-        counts.set(entry.type, (counts.get(entry.type) || 0) + 1)
+        const lane = LANE_FOR_TYPE[entry.type] || entry.type
+        counts.set(lane, (counts.get(lane) || 0) + 1)
       }
       return [...counts.entries()].map(([type, count]) => ({
         day: point.day,
@@ -166,6 +167,18 @@ function selectPoint(point) {
         :x="6"
         :y="laneY(lane.key) + 3"
         text-anchor="start"
+        class="fill-gray-400 text-[9px]"
+      >
+        {{ lane.label }}
+      </text>
+
+      <!-- 泳道右侧镜像标签：看右侧徽章时无需回看左侧 -->
+      <text
+        v-for="lane in LANE_ORDER"
+        :key="`laneR${lane.key}`"
+        :x="W - 2"
+        :y="laneY(lane.key) + 3"
+        text-anchor="end"
         class="fill-gray-400 text-[9px]"
       >
         {{ lane.label }}
