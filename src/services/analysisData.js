@@ -8,6 +8,7 @@ import {
   fetchSnapshotSeries,
 } from './automationApi.js'
 import { loadRow } from './supabaseClient.js'
+import { toAnalysisAction } from '../engine/analysisActions.js'
 
 export async function loadAnalysisData(config, session, onSession) {
   const [snaps, events, promos, promoStats, vitality] = await Promise.all([
@@ -25,17 +26,7 @@ export async function loadAnalysisData(config, session, onSession) {
     deletedAt: null,
   }))
 
-  const actions = (events || [])
-    .filter((event) => ['price_change', 'edit', 'repost'].includes(event.type))
-    .filter((event) => event.status !== 'revoked')
-    .map((event) => ({
-      itemId: String(event.item_id || ''),
-      occurredAt: event.occurred_at,
-      type: event.type,
-      id: event.id,
-      oldItemId: String(event.data?.oldItemId || event.data?.matched || ''),
-    }))
-    .filter((event) => event.itemId && event.occurredAt)
+  const actions = (events || []).map(toAnalysisAction).filter(Boolean)
 
   const items = Array.isArray(vitality?.payload?.vitality) ? vitality.payload.vitality : []
 

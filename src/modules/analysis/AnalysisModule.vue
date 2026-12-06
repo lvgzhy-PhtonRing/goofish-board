@@ -44,6 +44,8 @@ const TYPE_LABELS = {
   price_change: '降价',
   edit: '编辑',
   repost: '重发',
+  title_change: '换标题',
+  image_change: '换图',
   offline: '下架',
   sold: '售出',
 }
@@ -169,7 +171,7 @@ onMounted(load)
 
     <section class="apple-card">
       <p class="text-sm font-bold text-gray-800">动作对比</p>
-      <p class="mt-1 text-xs text-gray-400">范围：降价 / 编辑 / 重发。少于 5 件对照时只显示原始前后值。</p>
+      <p class="mt-1 text-xs text-gray-400">范围：降价 / 编辑 / 重发 / 换标题 / 换图。少于 5 件对照时只显示原始前后值。</p>
       <div class="mt-3 overflow-x-auto">
         <table class="apple-table">
           <thead>
