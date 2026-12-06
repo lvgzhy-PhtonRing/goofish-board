@@ -29,6 +29,7 @@ export async function loadAnalysisData(config, session, onSession) {
   const actions = (events || []).map(toAnalysisAction).filter(Boolean)
 
   const items = Array.isArray(vitality?.payload?.vitality) ? vitality.payload.vitality : []
+  const daily = vitality?.payload?.daily || null
 
   const promotions = [
     ...(promos || [])
@@ -47,5 +48,5 @@ export async function loadAnalysisData(config, session, onSession) {
       })),
   ]
 
-  return { snapshotRows, actions, items, promotions }
+  return { snapshotRows, actions, items, promotions, daily }
 }

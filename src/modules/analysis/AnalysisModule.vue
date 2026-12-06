@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { loadAnalysisData } from '../../services/analysisData.js'
 import { compare, METRICS } from '../../engine/attribution.js'
 import { afterWindow } from '../../engine/trend.js'
+import { earlySignal } from '../../engine/itemDaily.js'
 import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 
 const props = defineProps({
@@ -98,7 +99,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const { snapshotRows, actions, items, promotions } = await loadAnalysisData(
+    const { snapshotRows, actions, items, promotions, daily } = await loadAnalysisData(
       props.config,
       props.session,
       props.onSession || undefined,
@@ -121,9 +122,11 @@ async function load() {
           items,
           today: new Date(),
         })
+        const actionDay = String(action.occurredAt || '').slice(0, 10)
         return {
           action,
           result,
+          early: earlySignal(daily, { itemId: action.itemId, actionDay }),
           title: String(itemById.get(action.itemId)?.title || ''),
         }
       })
@@ -152,7 +155,7 @@ onMounted(load)
           我做的动作有没有用？结果为相关性参考，已做对照校正。
         </p>
         <p v-if="coverage.start" class="mt-1 text-[11px] text-gray-400">
-          快照覆盖 {{ coverage.start }} ~ {{ coverage.end }}；动作后第 8 天出正式结果。
+          快照覆盖 {{ coverage.start }} ~ {{ coverage.end }}；动作后 3 天出早期信号，第 8 天出正式结果。
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -209,6 +212,12 @@ onMounted(load)
                 <td>
                   <span class="rounded px-2 py-0.5 text-[10px] font-bold" :class="STATUS_TONE[row.result.status]">
                     {{ statusLabel(row) }}
+                  </span>
+                  <span
+                    v-if="row.result.status === 'waiting' && row.early?.status === 'ready'"
+                    class="mt-1 block text-[10px] font-semibold text-amber-700"
+                  >
+                    早期 {{ row.early.effectDays }}/3 天 · 曝光 {{ formatPercent(row.early.lift.exposure) }}
                   </span>
                   <span v-if="row.result.lowControl" class="ml-1 text-[10px] text-gray-400">对照不足</span>
                 </td>

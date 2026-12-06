@@ -4,6 +4,7 @@ import { fetchEvents, fetchSnapshotSeries } from '../services/automationApi.js'
 import { loadRow } from '../services/supabaseClient.js'
 import { eventDay, toDay } from '../services/events.js'
 import { formatDate as formatDateBj, formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
+import { itemDailySeries } from '../engine/itemDaily.js'
 import ProductThumb from './ProductThumb.vue'
 import Sparkline from './Sparkline.vue'
 
@@ -22,6 +23,15 @@ const error = ref('')
 const item = ref(null)
 const snapshots = ref([])
 const events = ref([])
+const dailyData = ref(null)
+
+const dailyRows = computed(() =>
+  itemDailySeries(dailyData.value, props.itemId).slice(-14),
+)
+
+function dailyValue(value) {
+  return value === null || value === undefined ? '—' : String(Math.round(value))
+}
 
 const TYPE_LABELS = {
   discovered: '上新',
@@ -162,6 +172,7 @@ async function load() {
     ])
     const list = Array.isArray(vitality?.vitality) ? vitality.vitality : []
     item.value = list.find((entry) => String(entry.itemId) === props.itemId) || null
+    dailyData.value = vitality?.daily || null
     snapshots.value = snaps
     events.value = Array.isArray(eventRows) ? eventRows : []
   } catch (err) {
@@ -234,6 +245,35 @@ watch(
               </div>
               <Sparkline :values="series.map((row) => row[metric.key])" :height="28" />
             </div>
+          </div>
+        </section>
+
+        <section v-if="dailyRows.length" class="mt-5">
+          <p class="text-sm font-bold text-gray-800">
+            单日数据
+            <span class="text-[11px] font-normal text-gray-400">近 {{ dailyRows.length }} 天 · 来自「近1天」口径</span>
+          </p>
+          <div class="mt-2 overflow-x-auto">
+            <table class="apple-table text-xs">
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th class="text-right">曝光</th>
+                  <th class="text-right">浏览</th>
+                  <th class="text-right">询单</th>
+                  <th class="text-right">支付笔数</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in dailyRows" :key="row.day">
+                  <td>{{ row.day }}</td>
+                  <td class="text-right font-mono">{{ dailyValue(row.exposure) }}</td>
+                  <td class="text-right font-mono">{{ dailyValue(row.viewCount) }}</td>
+                  <td class="text-right font-mono">{{ dailyValue(row.inquiry) }}</td>
+                  <td class="text-right font-mono">{{ dailyValue(row.payOrder) }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </section>
 
