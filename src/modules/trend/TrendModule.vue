@@ -5,10 +5,12 @@ import {
   fetchEvents,
   fetchPromoStats,
   fetchPromotions,
+  fetchShopStatus,
   fetchSnapshotSeries,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { afterWindow, buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
+import { buildAlerts } from '../../engine/alerts.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import { eventDay } from '../../services/events.js'
@@ -33,6 +35,7 @@ const rawEvents = ref([])
 const promos = ref([])
 const promoStats = ref([])
 const snapshots = ref([])
+const shopStatus = ref(null)
 const itemList = ref([])
 const indicator = ref('exposure')
 const rangeKey = ref('30')
@@ -192,6 +195,13 @@ const selectedBeyondData = computed(
 )
 const context = computed(() =>
   selected.value ? dayContext(series.value, selected.value, new Date()) : null,
+)
+const alerts = computed(() =>
+  buildAlerts({
+    dailyRows: dailyRows.value,
+    latestShopItems: shopStatus.value?.payload?.items || [],
+    today: new Date(),
+  }),
 )
 
 const selectedCards = computed(() => {
@@ -381,11 +391,12 @@ async function load() {
     fetchPromotions(props.config, props.session, props.onSession || undefined),
     fetchPromoStats(props.config, props.session, props.onSession || undefined),
     fetchSnapshotSeries(props.config, props.session, props.onSession || undefined),
+    fetchShopStatus(props.config, props.session, props.onSession || undefined),
     loadRow(props.config, 'goofish_vitality', props.session, {
       onSession: props.onSession || undefined,
     }),
   ])
-  const [daily, events, promotionRows, stats, snaps, vitality] = results
+  const [daily, events, promotionRows, stats, snaps, status, vitality] = results
   if (daily.status === 'fulfilled') dailyRows.value = daily.value
   else dailyError.value = `全店逐日读取失败：${daily.reason?.message || '未知错误'}`
   if (events.status === 'fulfilled') rawEvents.value = events.value
@@ -393,6 +404,7 @@ async function load() {
   promos.value = promotionRows.status === 'fulfilled' ? promotionRows.value : []
   promoStats.value = stats.status === 'fulfilled' ? stats.value : []
   snapshots.value = snaps.status === 'fulfilled' ? snaps.value : []
+  shopStatus.value = status.status === 'fulfilled' ? status.value : null
   itemList.value =
     vitality.status === 'fulfilled' && Array.isArray(vitality.value?.payload?.vitality)
       ? vitality.value.payload.vitality
@@ -453,6 +465,31 @@ onMounted(load)
     </p>
     <p v-if="dailyError" class="text-xs font-semibold text-danger">{{ dailyError }}</p>
     <p v-if="eventsError" class="text-xs font-semibold text-danger">{{ eventsError }}</p>
+
+    <section v-if="!loading" class="apple-card">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-sm font-bold text-gray-800">经营预警</p>
+        <span class="text-[11px] text-gray-400">基于近 14 天逐日与最新在售快照</span>
+      </div>
+      <div v-if="alerts.length" class="mt-2 space-y-2">
+        <div
+          v-for="alert in alerts"
+          :key="alert.key"
+          class="flex items-start gap-2 rounded-lg border px-3 py-2"
+          :class="alert.level === 'danger' ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60'"
+        >
+          <i
+            class="fa-solid fa-triangle-exclamation mt-0.5 text-xs"
+            :class="alert.level === 'danger' ? 'text-rose-600' : 'text-amber-600'"
+          />
+          <div>
+            <p class="text-xs font-bold text-gray-800">{{ alert.title }}</p>
+            <p class="text-[11px] text-gray-600">{{ alert.detail }}</p>
+          </div>
+        </div>
+      </div>
+      <p v-else class="mt-2 text-xs text-emerald-700">暂无异常：状态、曝光与退款率均正常。</p>
+    </section>
 
     <section class="apple-card">
       <p v-if="loading" class="py-16 text-center text-sm text-gray-400">加载中…</p>

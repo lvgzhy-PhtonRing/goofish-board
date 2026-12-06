@@ -16,6 +16,7 @@ const error = ref('')
 const results = ref([])
 const expanded = ref('')
 const keyword = ref('')
+const typeFilter = ref('')
 const coverage = ref({ start: '', end: '', earliestEnd: '' })
 
 const METRIC_LABELS = {
@@ -51,9 +52,11 @@ const TYPE_LABELS = {
 }
 
 const filtered = computed(() => {
+  let list = results.value
+  if (typeFilter.value) list = list.filter((row) => row.action.type === typeFilter.value)
   const text = keyword.value.trim().toLowerCase()
-  if (!text) return results.value
-  return results.value.filter((row) => {
+  if (!text) return list
+  return list.filter((row) => {
     const id = String(row.action.itemId || '')
     const title = String(row.title || '').toLowerCase()
     return id.includes(text) || title.includes(text)
@@ -153,6 +156,14 @@ onMounted(load)
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <select v-model="typeFilter" class="apple-input w-32">
+          <option value="">全部类型</option>
+          <option value="price_change">降价</option>
+          <option value="edit">编辑</option>
+          <option value="repost">重发</option>
+          <option value="title_change">换标题</option>
+          <option value="image_change">换图</option>
+        </select>
         <input v-model="keyword" class="apple-input w-52" type="search" placeholder="搜索商品 ID / 标题" />
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
