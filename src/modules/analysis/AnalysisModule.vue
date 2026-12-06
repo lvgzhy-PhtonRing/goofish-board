@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { loadAnalysisData } from '../../services/analysisData.js'
 import { compare, METRICS } from '../../engine/attribution.js'
+import { afterWindow } from '../../engine/trend.js'
 import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 
 const props = defineProps({
@@ -15,6 +16,7 @@ const error = ref('')
 const results = ref([])
 const expanded = ref('')
 const keyword = ref('')
+const coverage = ref({ start: '', end: '', earliestEnd: '' })
 
 const METRIC_LABELS = {
   exposure: '曝光次数',
@@ -66,6 +68,23 @@ function formatPercent(value) {
   return value === null || value === undefined ? '—' : `${(Number(value) * 100).toFixed(1)}%`
 }
 
+function statusLabel(row) {
+  const result = row.result
+  if (!result) return ''
+  const actionDay = String(row.action?.occurredAt || '').slice(0, 10)
+  if (result.reason === 'NO_BASELINE') {
+    if (actionDay && coverage.value.earliestEnd && actionDay <= coverage.value.earliestEnd) {
+      return '快照未覆盖'
+    }
+    return '缺动作前快照'
+  }
+  if (result.status === 'waiting') {
+    const expected = afterWindow(actionDay)?.expected
+    return expected ? `等待（${expected} 更新）` : '等待数据'
+  }
+  return STATUS_TEXT[result.status] || ''
+}
+
 function formatNumber(value) {
   return value === null || value === undefined ? '—' : String(Math.round(Number(value)))
 }
@@ -79,6 +98,13 @@ async function load() {
       props.session,
       props.onSession || undefined,
     )
+    const starts = snapshotRows.map((snap) => snap.windowStart).filter(Boolean).sort()
+    const ends = snapshotRows.map((snap) => snap.windowEnd).filter(Boolean).sort()
+    coverage.value = {
+      start: starts[0] || '',
+      end: ends.length ? ends[ends.length - 1] : '',
+      earliestEnd: ends[0] || '',
+    }
     const itemById = new Map(items.map((item) => [String(item.itemId), item]))
     results.value = actions
       .map((action) => {
@@ -119,6 +145,9 @@ onMounted(load)
         <h1 class="text-2xl font-black tracking-tight text-gray-900">分析中心</h1>
         <p class="mt-1 max-w-3xl text-sm text-gray-500">
           我做的动作有没有用？结果为相关性参考，已做对照校正。
+        </p>
+        <p v-if="coverage.start" class="mt-1 text-[11px] text-gray-400">
+          快照覆盖 {{ coverage.start }} ~ {{ coverage.end }}；动作后第 8 天出正式结果。
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -166,7 +195,7 @@ onMounted(load)
                 <td>{{ formatDateTimeBj(row.action.occurredAt) }}</td>
                 <td>
                   <span class="rounded px-2 py-0.5 text-[10px] font-bold" :class="STATUS_TONE[row.result.status]">
-                    {{ STATUS_TEXT[row.result.status] }}
+                    {{ statusLabel(row) }}
                   </span>
                   <span v-if="row.result.lowControl" class="ml-1 text-[10px] text-gray-400">对照不足</span>
                 </td>

@@ -8,7 +8,7 @@ import {
   fetchSnapshotSeries,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
-import { buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, soldGroupSummary } from '../../engine/trend.js'
+import { afterWindow, buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import { eventDay } from '../../services/events.js'
@@ -172,8 +172,12 @@ const missingDays = computed(() => {
   ).length
 })
 const eventDays = computed(() => Object.keys(dayEvents.value.byDay).sort())
-const defaultDay = computed(() => eventDays.value.at(-1) || latestDataDay.value || '')
+// 默认选最近有指标的日期：今日指标次日才结算，选今天只会看到空表
+const defaultDay = computed(() => pickDefaultDay(eventDays.value, latestDataDay.value))
 const selected = computed(() => selectedDay.value || defaultDay.value)
+const selectedBeyondData = computed(
+  () => Boolean(selected.value && latestDataDay.value && selected.value > latestDataDay.value),
+)
 const context = computed(() =>
   selected.value ? dayContext(series.value, selected.value, new Date()) : null,
 )
@@ -315,13 +319,33 @@ const selectedPromoCards = computed(() =>
   }),
 )
 
-function statusText(result) {
+const snapshotCoverage = computed(() => {
+  const rows = snapshots.value || []
+  const starts = rows.map((snap) => snap.window_start).filter(Boolean).sort()
+  const ends = rows.map((snap) => snap.window_end).filter(Boolean).sort()
+  return {
+    start: starts[0] || '',
+    end: ends.length ? ends[ends.length - 1] : '',
+    earliestEnd: ends[0] || '',
+  }
+})
+
+function statusText(result, occurredAt) {
   if (!result) return ''
-  if (result.reason === 'NO_BASELINE') return '缺动作前 7 天内的快照'
+  const actionDay = String(occurredAt || '').slice(0, 10)
+  if (result.reason === 'NO_BASELINE') {
+    if (actionDay && snapshotCoverage.value.earliestEnd && actionDay <= snapshotCoverage.value.earliestEnd) {
+      return '快照未覆盖'
+    }
+    return '缺动作前 7 天快照'
+  }
   if (result.reason === 'NO_EFFECT') return '超过 14 天仍无动作后快照'
   if (result.reason === 'ITEM_NOT_IN_SNAPSHOT') return '快照里没有该商品'
   if (result.reason === 'INVALID_ACTION') return '事件信息不全'
-  if (result.status === 'waiting') return '等待数据'
+  if (result.status === 'waiting') {
+    const expected = afterWindow(actionDay)?.expected
+    return expected ? `等待效果窗（预计 ${expected}）` : '等待数据'
+  }
   if (result.status === 'mixed') return '混合影响'
   if (result.status === 'comparable') return result.lowControl ? '可对比（对照不足）' : '可对比'
   return '缺数据'
@@ -376,6 +400,7 @@ onMounted(load)
         <p class="mt-1 text-sm text-gray-500">
           数据截至 {{ latestDataDay || '—' }}
           <span v-if="missingDays" class="text-warning">｜缺 {{ missingDays }} 天</span>
+          ｜指标按完整自然日结算，今日数据次日更新
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -461,7 +486,13 @@ onMounted(load)
             <tbody>
               <tr v-for="metric in CONTEXT_METRICS" :key="metric.key">
                 <td>{{ metric.label }}</td>
-                <td class="font-mono">{{ context?.metrics[metric.key].current ?? '—' }}</td>
+                <td class="font-mono">
+                  <span v-if="context?.metrics[metric.key].current !== null">
+                    {{ context?.metrics[metric.key].current }}
+                  </span>
+                  <span v-else-if="selectedBeyondData" class="text-gray-400">次日更新</span>
+                  <span v-else>—</span>
+                </td>
                 <td class="font-mono">
                   {{ context?.metrics[metric.key].before === null ? '数据不足' : context?.metrics[metric.key].before?.toFixed(0) }}
                 </td>
@@ -470,7 +501,7 @@ onMounted(load)
                     {{ context?.metrics[metric.key].after.toFixed(0) }}
                   </span>
                   <span v-else-if="context?.metrics[metric.key].afterState === 'waiting'">
-                    等待数据
+                    等待（{{ context?.afterWindow?.expected?.slice(5) }} 更新）
                   </span>
                   <span v-else>数据不足</span>
                 </td>
@@ -485,6 +516,9 @@ onMounted(load)
             </tbody>
           </table>
         </div>
+        <p class="mt-2 text-[11px] text-gray-400">
+          当天与后 7 天按完整自然日结算；今日指标次日更新。
+        </p>
       </div>
 
       <div class="apple-card">
@@ -558,7 +592,7 @@ onMounted(load)
               </button>
             </div>
             <p class="mt-1 text-[11px] font-semibold" :class="statusTone(card.result)">
-              {{ statusText(card.result) }}
+              {{ statusText(card.result, card.event.occurred_at) }}
             </p>
           </div>
           <div
