@@ -26,6 +26,25 @@ function addDays(day, delta) {
   return date.toISOString().slice(0, 10)
 }
 
+/** 动作日之后的有效效果窗（7 天）与预计出数日（窗口结束次日抓取）。 */
+export function afterWindow(day) {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
+  const base = new Date(`${day}T00:00:00Z`)
+  if (Number.isNaN(base.getTime())) return null
+  return {
+    start: addDays(day, 1),
+    end: addDays(day, 7),
+    expected: addDays(day, 8),
+  }
+}
+
+/** 默认选中日：优先最近有指标的日期，否则最近事件日。 */
+export function pickDefaultDay(eventDays, latestDataDay) {
+  if (latestDataDay) return latestDataDay
+  const list = eventDays || []
+  return list.length ? list[list.length - 1] : ''
+}
+
 /** rows: [{ day, payload }] → 每个自然日一项，缺失为 null。 */
 export function buildDailySeries(rows, from, to) {
   const byDay = new Map()
@@ -210,5 +229,5 @@ export function dayContext(series, day, today = new Date()) {
       afterState,
     }
   }
-  return { day, metrics }
+  return { day, metrics, afterWindow: afterWindow(day) }
 }

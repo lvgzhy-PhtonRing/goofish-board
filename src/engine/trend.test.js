@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  afterWindow,
   buildDailySeries,
   buildDayEvents,
   collectItemMeta,
   dayContext,
   mergePromoBands,
+  pickDefaultDay,
   soldGroupSummary,
 } from './trend.js'
 
@@ -82,6 +84,55 @@ describe('dayContext', () => {
     const context = dayContext(series, '2026-11-21', '2026-11-30')
     expect(context.metrics.showPv.afterState).toBe('waiting')
     expect(context.metrics.showPv.after).toBeNull()
+  })
+
+  it('exposes the after window for display', () => {
+    const series = ['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21'].map(
+      (day) => point(day),
+    )
+    const context = dayContext(series, '2026-11-21', '2026-11-30')
+    expect(context.afterWindow).toEqual({
+      start: '2026-11-22',
+      end: '2026-11-28',
+      expected: '2026-11-29',
+    })
+  })
+})
+
+describe('afterWindow', () => {
+  it('returns the 7-day window after the action day and the expected capture day', () => {
+    expect(afterWindow('2026-11-30')).toEqual({
+      start: '2026-12-01',
+      end: '2026-12-07',
+      expected: '2026-12-08',
+    })
+  })
+
+  it('crosses month and year boundaries', () => {
+    expect(afterWindow('2026-12-30')).toEqual({
+      start: '2026-12-31',
+      end: '2027-01-06',
+      expected: '2027-01-07',
+    })
+  })
+
+  it('returns null for an invalid day', () => {
+    expect(afterWindow('')).toBeNull()
+    expect(afterWindow('abc')).toBeNull()
+  })
+})
+
+describe('pickDefaultDay', () => {
+  it('prefers the latest day with metrics', () => {
+    expect(pickDefaultDay(['2026-12-06'], '2026-12-05')).toBe('2026-12-05')
+  })
+
+  it('falls back to the latest event day when no metrics exist', () => {
+    expect(pickDefaultDay(['2026-12-05', '2026-12-06'], null)).toBe('2026-12-06')
+  })
+
+  it('returns an empty string when both are empty', () => {
+    expect(pickDefaultDay([], null)).toBe('')
   })
 })
 
