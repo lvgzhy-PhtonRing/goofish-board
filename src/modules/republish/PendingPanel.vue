@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { fetchPending, insertEvent, resolvePending } from '../../services/automationApi.js'
+import { fetchPending, fetchShopStatus, insertEvent, resolvePending } from '../../services/automationApi.js'
 import { sourceMeta } from '../../services/dataSources.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
@@ -71,12 +71,25 @@ async function recordEvent(event) {
   await insertEvent(props.config, props.session, event, props.onSession || undefined)
 }
 
+async function latestTitle(itemId) {
+  // pending 里的标题是抓取瞬间快照，可能已过期（如商品当时还在「审核中」）；
+  // 确认时用最新在售清单快照里的标题覆盖，取不到再回退 pending 自带的
+  try {
+    const status = await fetchShopStatus(props.config, props.session, props.onSession || undefined)
+    const hit = (status?.payload?.items || []).find((it) => String(it?.itemId || '') === String(itemId))
+    return hit?.title || ''
+  } catch {
+    return ''
+  }
+}
+
 async function confirmCdpItem(item, value) {
   const decision = normalizedValue(item, value)
   const oldId = selectedOldId(item)
   if (decision === 'repost' && !oldId) throw new Error('请选择要关联的旧商品')
   if (!props.store) throw new Error('看板尚未就绪，请刷新后重试')
   const extra = item.extra || {}
+  const title = (await latestTitle(item.item_id)) || extra.title || ''
   const occurredAt = new Date().toISOString()
   if (decision === 'repost') {
     try {
@@ -94,7 +107,7 @@ async function confirmCdpItem(item, value) {
       type: 'repost',
       occurred_at: occurredAt,
       data: {
-        title: extra.title || '',
+        title,
         price: extra.price || '',
         source: 'cdp',
         matched: oldId,
@@ -112,7 +125,7 @@ async function confirmCdpItem(item, value) {
       type: 'discovered',
       occurred_at: occurredAt,
       data: {
-        title: extra.title || '',
+        title,
         price: extra.price || '',
         createTime: extra.createTime || '',
         source: 'cdp',
