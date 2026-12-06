@@ -4,6 +4,7 @@ import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
+import { daysSince, diagnoseItem, exposureP75 } from '../../engine/vitality.js'
 import DataSourceBar from '../../components/DataSourceBar.vue'
 import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
@@ -25,15 +26,18 @@ const sortKey = ref('exposure')
 const sortDir = ref('desc')
 const keyword = ref('')
 const activeGroup = ref('all')
+const diagnosticFilter = ref('')
 
 const columns = [
   { key: 'itemId', label: '商品 ID', align: 'left' },
   { key: 'title', label: '标题', align: 'left' },
   { key: 'status', label: '状态', align: 'center' },
+  { key: 'diagnostic', label: '诊断', align: 'center' },
   { key: 'price', label: '价格', align: 'right' },
   { key: 'stock', label: '库存', align: 'center' },
   { key: 'sales', label: '销量', align: 'center' },
   { key: 'createTime', label: '上架时间', align: 'left' },
+  { key: 'days', label: '上架天数', align: 'center' },
   { key: 'exposure', label: '曝光', align: 'center', metric: true },
   { key: 'viewCount', label: '浏览', align: 'center', metric: true },
   { key: 'ctr', label: '点击率', align: 'center', metric: true },
@@ -66,6 +70,7 @@ const ctrLines = computed(() => {
   const onSaleIds = statusAvailable.value ? vitalityStatus.value.onSaleIds : null
   return computeCtrLines(payload.value?.vitality || [], onSaleIds)
 })
+const exposureP75Value = computed(() => exposureP75(payload.value?.vitality || []))
 const onSaleCount = computed(() =>
   statusAvailable.value ? totalCount.value - vitalityStatus.value.missingVitalityCount : 0,
 )
@@ -120,8 +125,22 @@ const items = computed(() => {
     const views = parseNumber(item.viewCount)
     const ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
     const cdpStatus = item.cdpStatus || status.statusById.get(String(item.itemId || ''))
-    return { ...item, ctr, cdpStatus }
+    return {
+      ...item,
+      ctr,
+      cdpStatus,
+      days: daysSince(item.createTime),
+      diagnostic: diagnoseItem(item, {
+        ctr,
+        ctrLow: ctrLines.value.available ? ctrLines.value.low : null,
+        exposureP75: exposureP75Value.value,
+        today: new Date(),
+      }),
+    }
   })
+  if (diagnosticFilter.value) {
+    list = list.filter((item) => item.diagnostic?.key === diagnosticFilter.value)
+  }
   const key = sortKey.value
   const dir = sortDir.value === 'asc' ? 1 : -1
   list.sort((a, b) => {
@@ -207,12 +226,23 @@ function statusTone(status) {
 }
 
 function toggleSort(key) {
-  if (key === 'status') return
+  if (key === 'status' || key === 'diagnostic') return
   if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
   else {
     sortKey.value = key
     sortDir.value = 'desc'
   }
+}
+
+const DIAGNOSTIC_TONE = {
+  nodata: 'bg-gray-100 text-gray-500',
+  selling: 'bg-emerald-50 text-emerald-700',
+  zero: 'bg-rose-50 text-rose-700',
+  lowctr: 'bg-amber-50 text-amber-800',
+}
+
+function diagnosticTone(key) {
+  return DIAGNOSTIC_TONE[key] || 'bg-gray-100 text-gray-500'
 }
 
 const INT_METRIC_KEYS = new Set(['exposure', 'viewCount', 'inquiry', 'payCount'])
@@ -228,6 +258,7 @@ function formatDateTime(value) {
 
 function cellValue(item, column) {
   if (column.metric && item.metricsMissing) return '—'
+  if (column.key === 'days') return item.days === null || item.days === undefined ? '—' : String(item.days)
   const value = item[column.key]
   if (value === null || value === undefined || value === '') return '—'
   if (column.key === 'createTime') return formatDateTime(value)
@@ -277,6 +308,13 @@ onMounted(load)
           共 {{ totalCount }} 件<span v-if="isSearching" class="ml-1 text-primary">（匹配 {{ count }} 件）</span>
         </span>
         <input v-model="keyword" class="apple-input w-56" type="search" placeholder="搜索名称 / ID / 价格" />
+        <select v-model="diagnosticFilter" class="apple-input w-36">
+          <option value="">全部诊断</option>
+          <option value="zero">零动销</option>
+          <option value="lowctr">高曝光低点击</option>
+          <option value="selling">成交中</option>
+          <option value="nodata">缺数据</option>
+        </select>
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
         </button>
@@ -327,7 +365,7 @@ onMounted(load)
                 v-for="column in visibleColumns"
                 :key="column.key"
                 class="select-none whitespace-nowrap"
-                :class="[alignClass(column), column.key === 'itemId' ? 'w-[84px]' : '', column.key === 'status' ? 'cursor-default' : 'cursor-pointer']"
+                :class="[alignClass(column), column.key === 'itemId' ? 'w-[84px]' : '', column.key === 'status' || column.key === 'diagnostic' ? 'cursor-default' : 'cursor-pointer']"
                 @click="toggleSort(column.key)"
               >
                 {{ column.label }}
@@ -370,6 +408,16 @@ onMounted(load)
                   >
                     {{ item.cdpStatus?.label || '—' }}
                   </span>
+                </template>
+                <template v-else-if="column.key === 'diagnostic'">
+                  <span
+                    v-if="item.diagnostic"
+                    class="rounded px-2 py-0.5 text-[10px] font-bold"
+                    :class="diagnosticTone(item.diagnostic.key)"
+                  >
+                    {{ item.diagnostic.label }}
+                  </span>
+                  <span v-else class="text-gray-300">—</span>
                 </template>
                 <template v-else-if="column.key === 'price'">
                   <span class="font-semibold text-gray-900">¥{{ cellValue(item, column) }}</span>

@@ -61,14 +61,26 @@ const TYPE_LABELS = {
   refund_increment: '退款增加',
 }
 const CONTEXT_METRICS = [
-  { key: 'showPv', label: '曝光次数' },
-  { key: 'showUv', label: '曝光人数' },
-  { key: 'ipv', label: '浏览量' },
-  { key: 'ipvUv', label: '浏览人数' },
-  { key: 'vstPv', label: '访问次数' },
-  { key: 'vstUv', label: '访问人数' },
-  { key: 'chatUv', label: '询单人数' },
+  { key: 'showPv', label: '曝光次数', format: 'int' },
+  { key: 'showUv', label: '曝光人数', format: 'int' },
+  { key: 'ipv', label: '浏览量', format: 'int' },
+  { key: 'ipvUv', label: '浏览人数', format: 'int' },
+  { key: 'vstPv', label: '访问次数', format: 'int' },
+  { key: 'vstUv', label: '访问人数', format: 'int' },
+  { key: 'chatUv', label: '询单人数', format: 'int' },
+  { key: 'ctr', label: '点击率（浏览/曝光）', format: 'percent', group: '转化率' },
+  { key: 'chatRate', label: '询单率（询单/访问）', format: 'percent', group: '转化率' },
+  { key: 'payConv', label: '支付转化率（支付/访问）', format: 'percent', group: '转化率' },
+  { key: 'aov', label: '客单价（元）', format: 'money', group: '转化率' },
+  { key: 'refundRate', label: '退款率（退款/支付）', format: 'percent', group: '转化率' },
 ]
+
+function formatMetricValue(value, format) {
+  if (value === null || value === undefined) return ''
+  if (format === 'percent') return `${(Number(value) * 100).toFixed(1)}%`
+  if (format === 'money') return `¥${Number(value).toFixed(0)}`
+  return Number(value).toFixed(0)
+}
 
 const currentGroup = computed(
   () => groups.find((group) => group.key === indicator.value) || groups[0],
@@ -484,35 +496,48 @@ onMounted(load)
               </tr>
             </thead>
             <tbody>
-              <tr v-for="metric in CONTEXT_METRICS" :key="metric.key">
-                <td>{{ metric.label }}</td>
-                <td class="font-mono">
-                  <span v-if="context?.metrics[metric.key].current !== null">
-                    {{ context?.metrics[metric.key].current }}
-                  </span>
-                  <span v-else-if="selectedBeyondData" class="text-gray-400">次日更新</span>
-                  <span v-else>—</span>
-                </td>
-                <td class="font-mono">
-                  {{ context?.metrics[metric.key].before === null ? '数据不足' : context?.metrics[metric.key].before?.toFixed(0) }}
-                </td>
-                <td class="font-mono">
-                  <span v-if="context?.metrics[metric.key].after !== null">
-                    {{ context?.metrics[metric.key].after.toFixed(0) }}
-                  </span>
-                  <span v-else-if="context?.metrics[metric.key].afterState === 'waiting'">
-                    等待（{{ context?.afterWindow?.expected?.slice(5) }} 更新）
-                  </span>
-                  <span v-else>数据不足</span>
-                </td>
-                <td class="font-mono">
-                  {{
-                    context?.metrics[metric.key].change === null
-                      ? '—'
-                      : `${(context.metrics[metric.key].change * 100).toFixed(1)}%`
-                  }}
-                </td>
-              </tr>
+              <template v-for="(metric, index) in CONTEXT_METRICS" :key="metric.key">
+                <tr
+                  v-if="metric.group && (index === 0 || CONTEXT_METRICS[index - 1].group !== metric.group)"
+                  class="bg-gray-50/70"
+                >
+                  <td colspan="5" class="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                    {{ metric.group }}
+                  </td>
+                </tr>
+                <tr>
+                  <td>{{ metric.label }}</td>
+                  <td class="font-mono">
+                    <span v-if="context?.metrics[metric.key].current !== null">
+                      {{ formatMetricValue(context.metrics[metric.key].current, metric.format) }}
+                    </span>
+                    <span v-else-if="selectedBeyondData" class="text-gray-400">次日更新</span>
+                    <span v-else>—</span>
+                  </td>
+                  <td class="font-mono">
+                    <span v-if="context?.metrics[metric.key].before === null">数据不足</span>
+                    <span v-else>
+                      {{ formatMetricValue(context.metrics[metric.key].before, metric.format) }}
+                    </span>
+                  </td>
+                  <td class="font-mono">
+                    <span v-if="context?.metrics[metric.key].after !== null">
+                      {{ formatMetricValue(context.metrics[metric.key].after, metric.format) }}
+                    </span>
+                    <span v-else-if="context?.metrics[metric.key].afterState === 'waiting'">
+                      等待（{{ context?.afterWindow?.expected?.slice(5) }} 更新）
+                    </span>
+                    <span v-else>数据不足</span>
+                  </td>
+                  <td class="font-mono">
+                    {{
+                      context?.metrics[metric.key].change === null
+                        ? '—'
+                        : `${(context.metrics[metric.key].change * 100).toFixed(1)}%`
+                    }}
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
