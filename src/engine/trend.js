@@ -3,6 +3,9 @@ import { eventDay, toDay } from '../services/events.js'
 
 export const METRIC_KEYS = ['showPv', 'showUv', 'ipv', 'ipvUv', 'vstPv', 'vstUv', 'chatUv']
 
+// 派生转化率：由逐日 payload 计算，随基础指标一起参与前后 7 天对比
+export const DERIVED_KEYS = ['ctr', 'chatRate', 'payConv', 'aov', 'refundRate']
+
 export const ACTION_TYPES = [
   'discovered',
   'repost',
@@ -18,6 +21,13 @@ function parseNumber(value) {
   if (value === null || value === undefined || value === '') return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
+}
+
+function ratio(numerator, denominator) {
+  const a = parseNumber(numerator)
+  const b = parseNumber(denominator)
+  if (a === null || b === null || b === 0) return null
+  return a / b
 }
 
 function addDays(day, delta) {
@@ -65,6 +75,15 @@ export function buildDailySeries(rows, from, to) {
     const point = { day }
     for (const key of METRIC_KEYS) {
       point[key] = payload ? parseNumber(payload[key]) : null
+    }
+    if (payload) {
+      point.ctr = ratio(payload.ipv, payload.showPv)
+      point.chatRate = ratio(payload.chatUv, payload.vstUv)
+      point.payConv = ratio(payload.payByrCnt, payload.vstUv)
+      point.aov = ratio(payload.payAmt, payload.payOrdCnt)
+      point.refundRate = ratio(payload.rfdOrdCnt, payload.payOrdCnt)
+    } else {
+      for (const key of DERIVED_KEYS) point[key] = null
     }
     series.push(point)
   }
@@ -195,7 +214,7 @@ export function dayContext(series, day, today = new Date()) {
     .at(-1)
 
   const metrics = {}
-  for (const key of METRIC_KEYS) {
+  for (const key of [...METRIC_KEYS, ...DERIVED_KEYS]) {
     const beforeValues = []
     for (let i = 1; i <= 7; i += 1) {
       const point = map.get(addDays(day, -i))

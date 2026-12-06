@@ -136,6 +136,60 @@ describe('pickDefaultDay', () => {
   })
 })
 
+describe('derived metrics', () => {
+  it('computes conversion rates from the daily payload', () => {
+    const series = buildDailySeries(
+      [
+        {
+          day: '2026-12-05',
+          payload: {
+            showPv: 1000,
+            ipv: 100,
+            chatUv: 5,
+            vstUv: 50,
+            payByrCnt: 2,
+            payOrdCnt: 4,
+            rfdOrdCnt: 1,
+            payAmt: 800,
+          },
+        },
+      ],
+      '2026-12-05',
+      '2026-12-05',
+    )
+    expect(series[0].ctr).toBeCloseTo(0.1)
+    expect(series[0].chatRate).toBeCloseTo(0.1)
+    expect(series[0].payConv).toBeCloseTo(0.04)
+    expect(series[0].aov).toBeCloseTo(200)
+    expect(series[0].refundRate).toBeCloseTo(0.25)
+  })
+
+  it('returns null when the divisor is zero', () => {
+    const series = buildDailySeries(
+      [
+        {
+          day: '2026-12-05',
+          payload: { showPv: 0, ipv: 0, vstUv: 0, payOrdCnt: 0 },
+        },
+      ],
+      '2026-12-05',
+      '2026-12-05',
+    )
+    expect(series[0].ctr).toBeNull()
+    expect(series[0].chatRate).toBeNull()
+    expect(series[0].payConv).toBeNull()
+    expect(series[0].aov).toBeNull()
+    expect(series[0].refundRate).toBeNull()
+  })
+
+  it('includes derived metrics in dayContext averages', () => {
+    const series = ['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21'].map(
+      (day) => ({ ...point(day), ctr: 0.1 }),
+    )
+    expect(dayContext(series, '2026-11-21', '2026-11-30').metrics.ctr.before).toBeCloseTo(0.1)
+  })
+})
+
 describe('buildDayEvents', () => {
   it('groups actions and results by event day', () => {
     const { byDay } = buildDayEvents([
