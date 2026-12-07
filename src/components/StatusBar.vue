@@ -77,7 +77,6 @@ const otherDevices = computed(() =>
   devices.value.filter((device) => device.device_id !== leaseRow.value?.active_device),
 )
 const partner = computed(() => otherDevices.value[0] || null)
-const canTransfer = computed(() => Boolean(leaseRow.value?.active_device) && otherDevices.value.length > 0)
 
 const offlineHint = computed(() =>
   BLOCKING_DEVICE_MODE.has(deviceStatus.value.mode)
@@ -287,7 +286,7 @@ onUnmounted(stopPolling)
         另一台：{{ partner.name }}（{{ partner.role === 'standby' ? '待命' : partner.role }}，{{ seenText(partner.last_seen) }}）
       </span>
       <div class="ml-auto flex items-center gap-1.5">
-        <button class="btn btn-outline btn-xs" :disabled="busy || !canTransfer" @click="transferOpen = !transferOpen">
+        <button class="btn btn-outline btn-xs" :disabled="busy" @click="transferOpen = !transferOpen">
           <i class="fa-solid fa-right-left" />移交管理权
         </button>
       </div>
