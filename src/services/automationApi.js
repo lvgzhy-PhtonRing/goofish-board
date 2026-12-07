@@ -5,7 +5,7 @@ import { normalizeSnapshotSeries } from './snapshotSeries.js'
 
 const FETCH_TIMEOUT_MS = 20_000
 
-async function rest(config, session, path, options = {}, onSession) {
+export async function rest(config, session, path, options = {}, onSession) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
