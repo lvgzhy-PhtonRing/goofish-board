@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { fetchEvents } from '../../services/automationApi.js'
+import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { eventSourceMeta } from '../../services/dataSources.js'
 import { mergeEvents } from '../../services/eventMerge.js'
+import { recentDepartedCandidates } from '../../services/relistCandidates.js'
 import { createCloudStore } from '../../services/cloudState.js'
 import { formatDate as formatDayBj, formatTime as formatTimeBj } from '../../services/beijingTime.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
@@ -24,11 +25,26 @@ const cloud = createCloudStore({
 const store = createRepublishStore(cloud)
 
 const events = ref([])
+const rawEvents = ref([])
+const listedIds = ref([])
 const itemMeta = ref({})
 const loading = ref(true)
 const error = ref('')
 const keyword = ref('')
 const typeFilter = ref('all')
+
+// 待确认「关联旧商品」的兜底候选：近 30 天已下架/已售出且当前不在售的商品。
+const relistPool = computed(() =>
+  recentDepartedCandidates(rawEvents.value, { listedIds: listedIds.value }).map((row) => {
+    const meta = itemMeta.value[row.itemId] || {}
+    return {
+      ...row,
+      title: row.title || meta.title || '',
+      price: row.price || meta.price || '',
+      picUrl: row.picUrl || meta.picUrl || '',
+    }
+  }),
+)
 
 const TYPE_ORDER = [
   'discovered',
@@ -194,11 +210,16 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [eventRows, vitality] = await Promise.all([
+    const [eventRows, vitality, status] = await Promise.all([
       fetchEvents(props.config, props.session, props.onSession || undefined),
       loadRow(props.config, 'goofish_vitality', props.session, { onSession: props.onSession || undefined }),
+      fetchShopStatus(props.config, props.session, props.onSession || undefined).catch(() => null),
     ])
+    rawEvents.value = eventRows || []
     events.value = mergeEvents(eventRows || [])
+    listedIds.value = (status?.payload?.items || [])
+      .map((entry) => String(entry?.itemId || ''))
+      .filter(Boolean)
     const meta = {}
     for (const entry of vitality?.payload?.vitality || []) {
       if (!entry?.itemId) continue
@@ -226,6 +247,7 @@ onMounted(load)
       :session="session"
       :on-session="onSession"
       :store="store"
+      :relist-candidates="relistPool"
       :on-refresh="load"
     />
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { fetchPending, fetchShopStatus, insertEvent, resolvePending } from '../../services/automationApi.js'
 import { sourceMeta } from '../../services/dataSources.js'
+import { mergeRelistCandidates } from '../../services/relistCandidates.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const props = defineProps({
@@ -9,6 +10,7 @@ const props = defineProps({
   session: { type: Object, default: null },
   onSession: { type: Function, default: null },
   store: { type: Object, default: null },
+  relistCandidates: { type: Array, default: () => [] },
   onRefresh: { type: Function, default: null },
 })
 
@@ -64,6 +66,11 @@ function normalizedValue(item, value) {
 
 function selectedOldId(item) {
   return item.extra?.matched || selectedOld.value[item.id] || ''
+}
+
+// 优先用生产端给出的候选；为空时用近 30 天下架/售出事件兜底。
+function candidatesFor(item) {
+  return mergeRelistCandidates(item.extra?.candidates, props.relistCandidates, item.item_id)
 }
 
 async function recordEvent(event) {
@@ -212,15 +219,18 @@ onMounted(load)
           <span class="font-mono">（{{ item.extra.matched }} · 置信度 {{ item.extra.score }}）</span>
         </p>
         <select
-          v-if="isNewConfirm(item) && !item.extra?.matched"
+          v-if="isNewConfirm(item) && !item.extra?.matched && candidatesFor(item).length"
           v-model="selectedOld[item.id]"
           class="apple-input mt-2 text-xs"
         >
           <option value="">选择要关联的旧商品</option>
-          <option v-for="candidate in item.extra?.candidates || []" :key="candidate.itemId" :value="candidate.itemId">
+          <option v-for="candidate in candidatesFor(item)" :key="candidate.itemId" :value="candidate.itemId">
             {{ candidate.title }} · ¥{{ candidate.price }}
           </option>
         </select>
+        <p v-else-if="isNewConfirm(item) && !item.extra?.matched" class="mt-2 text-xs text-gray-400">
+          暂无可关联的历史下架/售出商品；如刚补录下架，请刷新后重试。
+        </p>
         <div class="mt-2 flex flex-wrap gap-2">
           <button
             v-for="option in item.options"
