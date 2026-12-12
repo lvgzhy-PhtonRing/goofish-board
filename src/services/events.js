@@ -18,6 +18,7 @@ export function buildEventKey(event) {
     return `repost:${data.oldItemId || data.matched || ''}:${itemId}`
   }
   if (type === 'offline') return `offline:${itemId}:${day}`
+  if (type === 'relisted') return `relisted:${itemId}:${day}`
   if (type === 'sold') {
     return data.orderId ? `sold:${data.orderId}` : `sold:${itemId}:${day}`
   }

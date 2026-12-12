@@ -29,6 +29,16 @@ describe('buildEventKey', () => {
     ).toBe('offline:a:2026-11-30')
   })
 
+  it('builds relisted key with day', () => {
+    expect(
+      buildEventKey({
+        type: 'relisted',
+        item_id: 'a',
+        occurred_at: '2026-12-12T00:24:13+08:00',
+      }),
+    ).toBe('relisted:a:2026-12-12')
+  })
+
   it('prefers order id for sold', () => {
     expect(buildEventKey({ type: 'sold', item_id: 'a', data: { orderId: 'o1' } })).toBe('sold:o1')
     expect(
