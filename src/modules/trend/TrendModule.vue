@@ -9,7 +9,7 @@ import {
   fetchSnapshotSeries,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
-import { afterWindow, buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
+import { afterWindow, attributionActions, buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
 import { buildAlerts } from '../../engine/alerts.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
@@ -207,7 +207,7 @@ const alerts = computed(() =>
 
 const selectedCards = computed(() => {
   if (!selected.value) return []
-  const list = dayEvents.value.byDay[selected.value]?.actions || []
+  const list = attributionActions(dayEvents.value.byDay[selected.value]?.actions || [])
   const groupsById = new Map()
   for (const event of list) {
     const itemId = String(event.item_id || '')

@@ -18,6 +18,14 @@ export const ACTION_TYPES = [
 ]
 export const RESULT_TYPES = ['sold', 'pay_increment', 'refund_increment']
 
+/**
+ * 归因卡片用的动作列表：relisted 只进当日摘要与泳道，不做效果归因（spec 非目标）。
+ * 保持原数组不变，返回过滤后的新数组。
+ */
+export function attributionActions(actions = []) {
+  return (actions || []).filter((event) => event?.type !== 'relisted')
+}
+
 function parseNumber(value) {
   if (value === null || value === undefined || value === '') return null
   const number = Number(value)

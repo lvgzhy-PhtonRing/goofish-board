@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   afterWindow,
+  attributionActions,
   buildDailySeries,
   buildDayEvents,
   collectItemMeta,
@@ -233,6 +234,28 @@ describe('buildDayEvents', () => {
     ])
 
     expect(byDay['2026-12-12'].actions).toHaveLength(1)
+  })
+})
+
+
+describe('attributionActions（relisted 不进归因卡片，但保留在当日摘要）', () => {
+  it('drops relisted while keeping price_change', () => {
+    const actions = [
+      { type: 'relisted', item_id: 'a' },
+      { type: 'price_change', item_id: 'b' },
+      { type: 'discovered', item_id: 'c' },
+    ]
+
+    expect(attributionActions(actions).map((event) => event.type)).toEqual([
+      'price_change',
+      'discovered',
+    ])
+    // 不修改输入数组：摘要仍用原始 actions 渲染「重新上架 N 件」
+    expect(actions).toHaveLength(3)
+  })
+
+  it('tolerates empty input', () => {
+    expect(attributionActions()).toEqual([])
   })
 })
 
