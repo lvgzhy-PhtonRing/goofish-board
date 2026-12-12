@@ -49,7 +49,7 @@ const typeLabels = {
   sold: '售出',
   offline: '下架',
   repost: '重新上新',
-  relisted: '重新上架',
+  relisted: '补货',
   price_change: '改价',
   title_change: '改标题',
   image_change: '换首图',

@@ -8,14 +8,14 @@ describe('relistedBlockTitle', () => {
     ).toBe('补货上架 2 件宝贝')
   })
 
-  it('uses 重新上架 for mixed reasons', () => {
+  it('uses 补货 for mixed reasons', () => {
     expect(
       relistedBlockTitle([{ data: { reason: 'stock' } }, { data: { reason: 'manual' } }]),
-    ).toBe('重新上架 2 件宝贝')
+    ).toBe('补货 2 件宝贝')
   })
 
   it('handles empty list', () => {
-    expect(relistedBlockTitle([])).toBe('重新上架 0 件宝贝')
+    expect(relistedBlockTitle([])).toBe('补货 0 件宝贝')
   })
 })
 

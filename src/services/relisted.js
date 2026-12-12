@@ -2,7 +2,7 @@ export function relistedBlockTitle(items = []) {
   const count = items.length
   const allStock =
     count > 0 && items.every((item) => String(item?.data?.reason || '') === 'stock')
-  return allStock ? `补货上架 ${count} 件宝贝` : `重新上架 ${count} 件宝贝`
+  return allStock ? `补货上架 ${count} 件宝贝` : `补货 ${count} 件宝贝`
 }
 
 export function relistedDetail(event) {

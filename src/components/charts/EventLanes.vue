@@ -23,7 +23,7 @@ const LANE_ORDER = [
   { key: 'price_change', label: '降价' },
   { key: 'edit', label: '编辑' },
   { key: 'repost', label: '重发' },
-  { key: 'relisted', label: '重新上架' },
+  { key: 'relisted', label: '补货' },
   { key: 'offline', label: '下架' },
   { key: 'result', label: '售出' },
 ]
