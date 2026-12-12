@@ -220,6 +220,20 @@ describe('buildDayEvents', () => {
     expect(byDay['2026-11-23'].results).toHaveLength(1)
     expect(byDay['2026-11-20'].actions).toHaveLength(1)
   })
+
+  it('treats relisted as a day action', () => {
+    const { byDay } = buildDayEvents([
+      {
+        id: 'r1',
+        type: 'relisted',
+        item_id: 'a',
+        occurred_at: '2026-12-12T10:00:00+08:00',
+        data: {},
+      },
+    ])
+
+    expect(byDay['2026-12-12'].actions).toHaveLength(1)
+  })
 })
 
 

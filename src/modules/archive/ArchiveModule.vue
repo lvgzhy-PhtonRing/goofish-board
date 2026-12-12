@@ -6,6 +6,7 @@ import { eventSourceMeta } from '../../services/dataSources.js'
 import { mergeEvents } from '../../services/eventMerge.js'
 import { createCloudStore } from '../../services/cloudState.js'
 import { formatDate as formatDayBj, formatTime as formatTimeBj } from '../../services/beijingTime.js'
+import { relistedBlockTitle, relistedDetail } from '../../services/relisted.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
 import PendingPanel from '../republish/PendingPanel.vue'
 import ProductThumb from '../../components/ProductThumb.vue'
@@ -33,6 +34,7 @@ const typeFilter = ref('all')
 const TYPE_ORDER = [
   'discovered',
   'repost',
+  'relisted',
   'price_change',
   'title_change',
   'image_change',
@@ -47,6 +49,7 @@ const typeLabels = {
   sold: '售出',
   offline: '下架',
   repost: '重新上新',
+  relisted: '重新上架',
   price_change: '改价',
   title_change: '改标题',
   image_change: '换首图',
@@ -59,6 +62,7 @@ const typeIcons = {
   sold: 'fa-solid fa-sack-dollar',
   offline: 'fa-solid fa-circle-minus',
   repost: 'fa-solid fa-rotate',
+  relisted: 'fa-solid fa-arrow-up-from-bracket',
   price_change: 'fa-solid fa-tag',
   title_change: 'fa-solid fa-pen',
   image_change: 'fa-regular fa-image',
@@ -71,6 +75,7 @@ const typeColors = {
   sold: 'text-primary',
   offline: 'text-danger',
   repost: 'text-violet-600',
+  relisted: 'text-cyan-600',
   price_change: 'text-warning',
   title_change: 'text-gray-500',
   image_change: 'text-gray-500',
@@ -145,6 +150,7 @@ const months = computed(() => {
 const totalEvents = computed(() => enriched.value.length)
 
 function blockTitle(block) {
+  if (block.type === 'relisted') return relistedBlockTitle(block.items)
   const count = block.items.length
   const map = {
     discovered: `上新了 ${count} 件宝贝`,
@@ -169,6 +175,8 @@ function eventDetail(event) {
       return `标题修改：${String(data.from || '').slice(0, 16)} → ${String(data.to || '').slice(0, 16)}`
     case 'repost':
       return `关联旧商品 ${data.matched || ''}（置信度 ${data.score ?? '—'}）`
+    case 'relisted':
+      return relistedDetail(event)
     case 'pay_increment':
       return `+${data.orderDelta ?? 0} 单 / +¥${data.amountDelta ?? 0}`
     case 'refund_increment':
@@ -233,7 +241,7 @@ onMounted(load)
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">店铺动态</h1>
         <p class="mt-1 text-sm text-gray-500">
-          上新、改价、成交、下架与重新上新的历史流水线；可与全店快照、商品活力交叉分析。
+          上新、补货上架、改价、成交、下架与重新上新的历史流水线；可与全店快照、商品活力交叉分析。
         </p>
       </div>
       <div class="flex items-center gap-2">

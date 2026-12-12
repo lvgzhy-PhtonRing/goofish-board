@@ -9,6 +9,7 @@ export const DERIVED_KEYS = ['ctr', 'chatRate', 'payConv', 'aov', 'refundRate']
 export const ACTION_TYPES = [
   'discovered',
   'repost',
+  'relisted',
   'price_change',
   'edit',
   'title_change',

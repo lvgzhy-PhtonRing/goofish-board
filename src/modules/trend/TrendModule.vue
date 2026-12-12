@@ -54,6 +54,7 @@ const ranges = [
 const TYPE_LABELS = {
   discovered: '上新',
   repost: '重发',
+  relisted: '重新上架',
   price_change: '降价',
   edit: '编辑',
   title_change: '改标题',
