@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { fetchPending, fetchShopStatus, insertEvent, resolvePending } from '../../services/automationApi.js'
+import { fetchEvents, fetchPending, fetchShopStatus, insertEvent, resolvePending } from '../../services/automationApi.js'
+import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
+import { mergeCandidateOptions } from '../../services/pendingCandidates.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
 const props = defineProps({
@@ -19,6 +21,7 @@ const expanded = ref(false)
 const resolving = ref('')
 const toast = ref('')
 const selectedOld = ref({})
+const knownItems = ref([])
 
 const count = computed(() => items.value.length)
 const hasNewListing = computed(() =>
@@ -35,6 +38,42 @@ async function load() {
     error.value = err?.message || '读取待确认项失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function loadCandidates() {
+  try {
+    const [{ payload }, events] = await Promise.all([
+      loadRow(props.config, 'goofish_vitality', props.session, {
+        onSession: props.onSession || undefined,
+      }),
+      fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
+    ])
+    const rows = []
+    const seen = new Set()
+    const add = (itemId, title, price, createTime, picUrl) => {
+      const id = String(itemId || '').trim()
+      if (!id || seen.has(id)) return
+      seen.add(id)
+      rows.push({
+        itemId: id,
+        title: String(title || ''),
+        price: String(price || ''),
+        createTime: String(createTime || ''),
+        picUrl: String(picUrl || ''),
+      })
+    }
+    for (const event of events || []) {
+      if (!['offline', 'sold'].includes(event.type)) continue
+      const data = event.data || {}
+      add(event.item_id, data.title, data.price || data.amount, data.createTime, data.picUrl)
+    }
+    for (const item of payload?.vitality || []) {
+      add(item.itemId, item.title, item.price, item.createTime, item.picUrl)
+    }
+    knownItems.value = rows
+  } catch {
+    knownItems.value = []
   }
 }
 
@@ -66,6 +105,10 @@ function selectedOldId(item) {
   return item.extra?.matched || selectedOld.value[item.id] || ''
 }
 
+function candidateOptions(item) {
+  return mergeCandidateOptions(item, knownItems.value)
+}
+
 async function recordEvent(event) {
   // 失败交给上层提示，便于重试（不静默丢失）
   await insertEvent(props.config, props.session, event, props.onSession || undefined)
@@ -89,16 +132,24 @@ async function confirmCdpItem(item, value) {
   if (decision === 'repost' && !oldId) throw new Error('请选择要关联的旧商品')
   if (!props.store) throw new Error('看板尚未就绪，请刷新后重试')
   const extra = item.extra || {}
+  const oldCandidate = candidateOptions(item).find((candidate) => candidate.itemId === oldId)
+  const extraForRepost = {
+    ...extra,
+    matchedTitle: oldCandidate?.title || extra.matchedTitle || '',
+    matchedPrice: oldCandidate?.price || extra.matchedPrice || '',
+    matchedCreateTime: oldCandidate?.createTime || extra.matchedCreateTime || null,
+    matchedPicUrl: oldCandidate?.picUrl || extra.matchedPicUrl || '',
+  }
   const title = (await latestTitle(item.item_id)) || extra.title || ''
   const occurredAt = new Date().toISOString()
   if (decision === 'repost') {
     try {
-      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date())
+      await props.store.confirmCdpRepost(item.item_id, oldId, extraForRepost, new Date())
     } catch (error) {
       if (error?.code !== 'NEEDS_MERGE_CONFIRM') throw error
       const ok = window.confirm('新商品已作为独立上新记录存在，确认并入旧商品血缘吗？')
       if (!ok) return
-      await props.store.confirmCdpRepost(item.item_id, oldId, extra, new Date(), {
+      await props.store.confirmCdpRepost(item.item_id, oldId, extraForRepost, new Date(), {
         confirmMerge: true,
       })
     }
@@ -108,13 +159,15 @@ async function confirmCdpItem(item, value) {
       occurred_at: occurredAt,
       data: {
         title,
-        price: extra.price || '',
+        price: extraForRepost.price || '',
         source: 'cdp',
         matched: oldId,
         oldItemId: oldId,
+        matchedTitle: extraForRepost.matchedTitle,
+        matchedPrice: extraForRepost.matchedPrice,
         score: extra.score ?? 1,
-        createTime: extra.createTime || '',
-        picUrl: extra.picUrl || '',
+        createTime: extraForRepost.createTime || '',
+        picUrl: extraForRepost.picUrl || '',
         confirmedBy: 'user',
       },
     })
@@ -165,7 +218,10 @@ async function acceptAll() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadCandidates()
+})
 </script>
 
 <template>
@@ -217,8 +273,8 @@ onMounted(load)
           class="apple-input mt-2 text-xs"
         >
           <option value="">选择要关联的旧商品</option>
-          <option v-for="candidate in item.extra?.candidates || []" :key="candidate.itemId" :value="candidate.itemId">
-            {{ candidate.title }} · ¥{{ candidate.price }}
+          <option v-for="candidate in candidateOptions(item)" :key="candidate.itemId" :value="candidate.itemId">
+            {{ candidate.title || candidate.itemId }} · ¥{{ candidate.price }}
           </option>
         </select>
         <div class="mt-2 flex flex-wrap gap-2">
