@@ -19,11 +19,11 @@ describe('mergeCandidateOptions', () => {
     ])
   })
 
-  it('caps the list at 100', () => {
+  it('keeps all merged items for caller-side filtering', () => {
     const known = Array.from({ length: 120 }, (_, index) => ({
       itemId: String(index),
       title: `T${index}`,
     }))
-    expect(mergeCandidateOptions({ item_id: 'new' }, known)).toHaveLength(100)
+    expect(mergeCandidateOptions({ item_id: 'new' }, known)).toHaveLength(120)
   })
 })

@@ -16,5 +16,5 @@ export function mergeCandidateOptions(item, knownItems = []) {
   }
   for (const candidate of item?.extra?.candidates || []) add(candidate)
   for (const candidate of knownItems || []) add(candidate)
-  return rows.slice(0, 100)
+  return rows
 }

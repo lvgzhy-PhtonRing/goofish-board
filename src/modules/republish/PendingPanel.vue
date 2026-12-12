@@ -21,6 +21,7 @@ const expanded = ref(false)
 const resolving = ref('')
 const toast = ref('')
 const selectedOld = ref({})
+const oldKeyword = ref({})
 const knownItems = ref([])
 
 const count = computed(() => items.value.length)
@@ -106,7 +107,15 @@ function selectedOldId(item) {
 }
 
 function candidateOptions(item) {
-  return mergeCandidateOptions(item, knownItems.value)
+  const rows = mergeCandidateOptions(item, knownItems.value)
+  const keyword = String(oldKeyword.value[item.id] || '').trim().toLowerCase()
+  if (!keyword) return rows.slice(0, 100)
+  return rows
+    .filter((candidate) => {
+      const title = candidate.title.toLowerCase()
+      return title.includes(keyword) || candidate.itemId.includes(keyword)
+    })
+    .slice(0, 100)
 }
 
 async function recordEvent(event) {
@@ -267,6 +276,12 @@ onMounted(() => {
           疑似旧品：{{ item.extra.matchedTitle || item.extra.matched }}
           <span class="font-mono">（{{ item.extra.matched }} · 置信度 {{ item.extra.score }}）</span>
         </p>
+        <input
+          v-if="isNewConfirm(item) && !item.extra?.matched"
+          v-model="oldKeyword[item.id]"
+          class="apple-input mt-2 text-xs"
+          placeholder="搜索旧商品标题或 ID"
+        />
         <select
           v-if="isNewConfirm(item) && !item.extra?.matched"
           v-model="selectedOld[item.id]"
