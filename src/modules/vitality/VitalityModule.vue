@@ -1,10 +1,10 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
-import { fetchEvents, fetchShopStatus } from '../../services/automationApi.js'
+import { fetchEvents, fetchShopStatus, fetchSnapshotSeries } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
-import { daysSince, diagnoseItem, exposureP75 } from '../../engine/vitality.js'
+import { diagnoseItem, lifecycleInfo, preTerminalMetrics, timeMs } from '../../engine/vitality.js'
 import DataSourceBar from '../../components/DataSourceBar.vue'
 import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
@@ -21,6 +21,7 @@ const error = ref('')
 const payload = ref(null)
 const shopStatus = ref(null)
 const events = ref([])
+const snapshots = ref([])
 const openProduct = inject('openProduct', null)
 const sortKey = ref('exposure')
 const sortDir = ref('desc')
@@ -28,28 +29,59 @@ const keyword = ref('')
 const activeGroup = ref('all')
 const diagnosticFilter = ref('')
 
-const columns = [
-  { key: 'itemId', label: '商品 ID', align: 'left' },
-  { key: 'title', label: '标题', align: 'left' },
-  { key: 'status', label: '状态', align: 'center' },
-  { key: 'diagnostic', label: '诊断', align: 'center' },
-  { key: 'price', label: '价格', align: 'right' },
-  { key: 'stock', label: '库存', align: 'center' },
-  { key: 'sales', label: '销量', align: 'center' },
-  { key: 'createTime', label: '上架时间', align: 'left' },
-  { key: 'days', label: '上架天数', align: 'center' },
-  { key: 'exposure', label: '曝光', align: 'center', metric: true },
-  { key: 'viewCount', label: '浏览', align: 'center', metric: true },
-  { key: 'ctr', label: '点击率', align: 'center', metric: true },
-  { key: 'inquiry', label: '询单', align: 'center', metric: true },
-  { key: 'payCount', label: '支付人数', align: 'center', metric: true },
-  { key: 'conversion', label: '转化率', align: 'center', metric: true },
+const TIME_KEYS = new Set(['createTime', 'terminalTime', 'stageTime'])
+const METRIC_COLUMNS = (prefix = '') => [
+  { key: 'exposure', label: `${prefix}曝光`, align: 'center', metric: true },
+  { key: 'viewCount', label: `${prefix}浏览`, align: 'center', metric: true },
+  { key: 'ctr', label: `${prefix}点击率`, align: 'center', metric: true },
 ]
 
-const totalCount = computed(() => {
-  const excelCount = Array.isArray(payload.value?.vitality) ? payload.value.vitality.length : 0
-  return excelCount + (vitalityStatus.value.newCdpItems?.length || 0)
+const columns = computed(() => {
+  const base = [
+    { key: 'itemId', label: '商品 ID', align: 'left' },
+    { key: 'title', label: '标题', align: 'left' },
+    { key: 'status', label: '状态', align: 'center' },
+  ]
+  if (activeGroup.value === 'all') {
+    return [
+      ...base,
+      { key: 'diagnostic', label: '诊断', align: 'center' },
+      { key: 'price', label: '价格', align: 'right' },
+      { key: 'stageTime', label: '关键时间', align: 'left' },
+      { key: 'stageDays', label: '关键天数', align: 'center' },
+      ...METRIC_COLUMNS(),
+    ]
+  }
+  if (activeGroup.value === 'onsale') {
+    return [
+      ...base,
+      { key: 'price', label: '价格', align: 'right' },
+      { key: 'stock', label: '库存', align: 'center' },
+      { key: 'createTime', label: '上架时间', align: 'left' },
+      { key: 'listingDays', label: '上架天数', align: 'center' },
+      ...METRIC_COLUMNS(),
+      { key: 'diagnostic', label: '诊断', align: 'center' },
+    ]
+  }
+  if (activeGroup.value === 'offline') {
+    return [
+      ...base,
+      { key: 'price', label: '价格', align: 'right' },
+      { key: 'terminalTime', label: '下架时间', align: 'left' },
+      { key: 'terminalDays', label: '已下架天数', align: 'center' },
+      { key: 'listingDays', label: '在架天数', align: 'center' },
+      ...METRIC_COLUMNS('下架前'),
+    ]
+  }
+  return [
+    ...base,
+    { key: 'price', label: '价格', align: 'right' },
+    { key: 'terminalTime', label: '售出时间', align: 'left' },
+    { key: 'listingDays', label: '在架天数', align: 'center' },
+    ...METRIC_COLUMNS('售出前'),
+  ]
 })
+
 const isSearching = computed(() => keyword.value.trim().length > 0)
 
 const vitalityStatus = computed(() =>
@@ -70,33 +102,58 @@ const ctrLines = computed(() => {
   const onSaleIds = statusAvailable.value ? vitalityStatus.value.onSaleIds : null
   return computeCtrLines(payload.value?.vitality || [], onSaleIds)
 })
-const exposureP75Value = computed(() => exposureP75(payload.value?.vitality || []))
-const onSaleCount = computed(() =>
-  statusAvailable.value ? totalCount.value - vitalityStatus.value.missingVitalityCount : 0,
-)
+
+const mergedRows = computed(() => {
+  const status = vitalityStatus.value
+  const base = Array.isArray(payload.value?.vitality) ? payload.value.vitality : []
+  const extras = statusAvailable.value
+    ? [...(status.offlineExtras || []), ...(status.soldExtras || [])].map((item) => ({
+        ...item,
+        metricsMissing: true,
+      }))
+    : []
+  const newRows = statusAvailable.value
+    ? (status.newCdpItems || []).map((item) => ({ ...item, metricsMissing: true }))
+    : []
+  const map = new Map()
+  for (const item of [...base, ...newRows, ...extras]) {
+    const id = String(item?.itemId || '')
+    if (!id || map.has(id)) continue
+    map.set(id, item)
+  }
+  return [...map.values()]
+})
+
 const groupTabs = computed(() => {
-  if (!statusAvailable.value) return [{ key: 'all', label: '全部', count: totalCount.value }]
+  if (!statusAvailable.value) return [{ key: 'all', label: '全部', count: mergedRows.value.length }]
   return [
-    { key: 'all', label: '全部', count: totalCount.value },
-    { key: 'onsale', label: '在售', count: onSaleCount.value },
+    { key: 'all', label: '全部', count: mergedRows.value.length },
+    { key: 'onsale', label: '在售', count: vitalityStatus.value.onSaleIds.size },
     { key: 'offline', label: '下架', count: vitalityStatus.value.offlineCount },
     { key: 'sold', label: '售出', count: vitalityStatus.value.soldCount },
   ]
 })
+const activeTotal = computed(
+  () => groupTabs.value.find((tab) => tab.key === activeGroup.value)?.count ?? mergedRows.value.length,
+)
+
+const eventCreateTimeById = computed(() => {
+  const map = new Map()
+  for (const event of events.value || []) {
+    const id = String(event?.item_id || event?.itemId || '')
+    const createTime = event?.data?.createTime
+    if (!id || !createTime || map.has(id)) continue
+    map.set(id, String(createTime))
+  }
+  return map
+})
 
 const items = computed(() => {
-  // 合成行：offline/sold 事件里、从未进活力列表的商品（Excel 未导出过）
-  // 提前合并，让关键词搜索与 tab 过滤都能作用
   const status = vitalityStatus.value
-  const showExtras = statusAvailable.value && (activeGroup.value === 'offline' || activeGroup.value === 'sold')
-  const extras = showExtras
-    ? (activeGroup.value === 'offline' ? status.offlineExtras : status.soldExtras) || []
-    : []
-  const extraRows = extras.map((extra) => ({ ...extra, metricsMissing: true }))
-  const newRows = statusAvailable.value
-    ? (status.newCdpItems || []).map((item) => ({ ...item, metricsMissing: true }))
-    : []
-  let list = Array.isArray(payload.value?.vitality) ? [...payload.value.vitality, ...newRows, ...extraRows] : []
+  const onSale = status.onSaleIds
+  const today = new Date()
+  const keyOf = (item) => item.cdpStatus?.key || status.statusById.get(String(item.itemId || ''))?.key
+  let list = mergedRows.value
   const text = keyword.value.trim().toLowerCase()
   if (text) {
     const priceText = text.replace(/[¥￥\s,]/g, '')
@@ -108,10 +165,9 @@ const items = computed(() => {
     })
   }
   if (statusAvailable.value && activeGroup.value !== 'all') {
-    const onSale = status.onSaleIds
     list = list.filter((item) => {
       const itemId = String(item.itemId || '')
-      const key = item.cdpStatus?.key || status.statusById.get(itemId)?.key
+      const key = keyOf(item)
       if (activeGroup.value === 'onsale') return onSale.has(itemId)
       if (activeGroup.value === 'offline') {
         return !onSale.has(itemId) && (key === 'offline' || key === 'missing')
@@ -121,21 +177,75 @@ const items = computed(() => {
     })
   }
   list = list.map((item) => {
-    const exposure = parseNumber(item.exposure)
-    const views = parseNumber(item.viewCount)
-    const ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
-    const cdpStatus = item.cdpStatus || status.statusById.get(String(item.itemId || ''))
+    const itemId = String(item.itemId || '')
+    const cdpStatus = item.cdpStatus || status.statusById.get(itemId) || null
+    const statusKey = cdpStatus?.key || ''
+    const event = cdpStatus?.event || null
+    const createTime = item.createTime || eventCreateTimeById.value.get(itemId) || ''
+    const lifecycle = lifecycleInfo(
+      { ...item, createTime, cdpStatus },
+      { today, snapshots: snapshots.value },
+    )
+    let exposureRaw
+    let viewRaw
+    let ctr = null
+    let metricsMissing
+    let metricWindow = ''
+    if (event) {
+      const pre = preTerminalMetrics(snapshots.value, itemId, event.occurred_at)
+      exposureRaw = pre?.exposure ?? ''
+      viewRaw = pre?.viewCount ?? ''
+      ctr = pre?.ctr ?? null
+      metricsMissing = !pre || pre.exposure === null
+      metricWindow = pre?.windowStart && pre?.windowEnd ? `${pre.windowStart}~${pre.windowEnd}` : ''
+    } else {
+      exposureRaw = item.exposure
+      viewRaw = item.viewCount
+      const exposure = parseNumber(exposureRaw)
+      const views = parseNumber(viewRaw)
+      ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
+      metricsMissing = Boolean(item.metricsMissing)
+    }
+    const diagnostic =
+      statusKey === 'onsale'
+        ? diagnoseItem(
+            { ...item, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
+            {
+              ctr,
+              ctrLow: ctrLines.value.available ? ctrLines.value.low : null,
+              today,
+            },
+          )
+        : null
+    const statusLabel =
+      statusKey === 'sold' ? event?.data?.status || '售出' : cdpStatus?.label || '—'
+    const stageTime =
+      statusKey === 'onsale' ? createTime || null : lifecycle.terminalTime || null
+    const stageDays =
+      statusKey === 'offline' || statusKey === 'missing'
+        ? lifecycle.terminalDays
+        : lifecycle.listingDays
+    const stageDaysEstimated = statusKey === 'sold' ? lifecycle.listingEstimated : false
     return {
       ...item,
-      ctr,
+      itemId,
+      createTime,
       cdpStatus,
-      days: daysSince(item.createTime),
-      diagnostic: diagnoseItem(item, {
-        ctr,
-        ctrLow: ctrLines.value.available ? ctrLines.value.low : null,
-        exposureP75: exposureP75Value.value,
-        today: new Date(),
-      }),
+      exposure: exposureRaw,
+      viewCount: viewRaw,
+      ctr,
+      metricsMissing,
+      metricWindow,
+      diagnostic,
+      statusLabel,
+      terminalTime: lifecycle.terminalTime,
+      terminalDays: lifecycle.terminalDays,
+      listingDays: lifecycle.listingDays,
+      listingEstimated: lifecycle.listingEstimated,
+      basisDay: lifecycle.basisDay,
+      stageTime,
+      stageDays,
+      stageDaysEstimated,
     }
   })
   if (diagnosticFilter.value) {
@@ -143,11 +253,12 @@ const items = computed(() => {
   }
   const key = sortKey.value
   const dir = sortDir.value === 'asc' ? 1 : -1
+  const valueOf = (item) => (TIME_KEYS.has(key) ? timeMs(item[key]) : parseNumber(item[key]))
   list.sort((a, b) => {
     const av = a[key]
     const bv = b[key]
-    const na = parseNumber(av)
-    const nb = parseNumber(bv)
+    const na = valueOf(a)
+    const nb = valueOf(b)
     if (na !== null && nb !== null) return (na - nb) * dir
     // 非数值（含缺失指标）统一排在末尾，保证比较器可传递
     if (na !== null) return -1
@@ -176,25 +287,19 @@ const visibleColumns = computed(() => {
   const isBlank = (value) =>
     value === null || value === undefined || String(value).trim() === '' || String(value).trim() === '-'
   const allBlank = (key) => items.value.every((item) => isBlank(item?.[key]))
-  return columns.filter((column) => {
-    // W2-2：库存/销量全空时隐藏列
-    if (column.key === 'stock' || column.key === 'sales') return !allBlank(column.key)
+  return columns.value.filter((column) => {
+    if (column.key === 'stock') return !allBlank(column.key)
     return true
   })
 })
 
-function inquiryTone(item) {
-  if (item.metricsMissing) return 'text-gray-300'
-  const value = parseNumber(item.inquiry)
-  if (value === null) return 'text-gray-300'
-  return value > 0 ? 'text-primary' : 'text-gray-400'
-}
-
-function conversionTone(item) {
-  if (item.metricsMissing) return 'text-gray-300'
-  const value = parseFloat(String(item.conversion || '').replace('%', ''))
-  if (!Number.isFinite(value) || value <= 0) return 'text-gray-400'
-  return 'text-success'
+function selectGroup(key) {
+  activeGroup.value = key
+  if (key === 'offline' || key === 'sold') diagnosticFilter.value = ''
+  if (!columns.value.some((column) => column.key === sortKey.value)) {
+    sortKey.value = 'exposure'
+    sortDir.value = 'desc'
+  }
 }
 
 function ctrTone(item) {
@@ -235,17 +340,20 @@ function toggleSort(key) {
 }
 
 const DIAGNOSTIC_TONE = {
-  nodata: 'bg-gray-100 text-gray-500',
   selling: 'bg-emerald-50 text-emerald-700',
-  zero: 'bg-rose-50 text-rose-700',
-  lowctr: 'bg-amber-50 text-amber-800',
+  inquiry: 'bg-sky-50 text-sky-700',
+  low_ctr: 'bg-amber-50 text-amber-800',
+  low_exposure: 'bg-amber-50 text-amber-800',
+  no_traffic: 'bg-rose-50 text-rose-700',
+  new: 'bg-gray-100 text-gray-600',
+  normal: 'bg-gray-100 text-gray-500',
 }
 
 function diagnosticTone(key) {
   return DIAGNOSTIC_TONE[key] || 'bg-gray-100 text-gray-500'
 }
 
-const INT_METRIC_KEYS = new Set(['exposure', 'viewCount', 'inquiry', 'payCount'])
+const INT_METRIC_KEYS = new Set(['exposure', 'viewCount'])
 
 function formatInt(value) {
   const number = parseNumber(value)
@@ -258,12 +366,34 @@ function formatDateTime(value) {
 
 function cellValue(item, column) {
   if (column.metric && item.metricsMissing) return '—'
-  if (column.key === 'days') return item.days === null || item.days === undefined ? '—' : String(item.days)
+  if (column.key === 'listingDays' || column.key === 'terminalDays' || column.key === 'stageDays') {
+    const days = item[column.key]
+    if (days === null || days === undefined) return '—'
+    const estimated =
+      column.key === 'listingDays'
+        ? item.listingEstimated
+        : column.key === 'stageDays'
+          ? item.stageDaysEstimated
+          : false
+    return estimated ? `≥${days} 天*` : String(days)
+  }
   const value = item[column.key]
   if (value === null || value === undefined || value === '') return '—'
-  if (column.key === 'createTime') return formatDateTime(value)
+  if (TIME_KEYS.has(column.key)) return formatDateTime(value)
   if (INT_METRIC_KEYS.has(column.key)) return formatInt(value)
   return value
+}
+
+function cellTitle(item, column) {
+  if (column.key === 'title') return item.title
+  if (
+    (column.key === 'listingDays' && item.listingEstimated) ||
+    (column.key === 'stageDays' && item.stageDaysEstimated)
+  ) {
+    return `最早快照 ${item.basisDay} 已存在，真实上架时间缺失`
+  }
+  if (column.metric && item.metricWindow) return `数据口径：${item.metricWindow} 7天快照`
+  return undefined
 }
 
 function alignClass(column) {
@@ -274,16 +404,18 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [{ payload: row }, status, eventRows] = await Promise.all([
+    const [{ payload: row }, status, eventRows, snapshotRows] = await Promise.all([
       loadRow(props.config, 'goofish_vitality', props.session, {
         onSession: props.onSession || undefined,
       }),
       fetchShopStatus(props.config, props.session, props.onSession || undefined).catch(() => null),
       fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
+      fetchSnapshotSeries(props.config, props.session, props.onSession || undefined).catch(() => []),
     ])
     payload.value = row
     shopStatus.value = status
     events.value = Array.isArray(eventRows) ? eventRows : []
+    snapshots.value = Array.isArray(snapshotRows) ? snapshotRows : []
   } catch (err) {
     error.value = err?.message || '读取商品活力失败'
   } finally {
@@ -300,20 +432,27 @@ onMounted(load)
       <div>
         <h1 class="text-2xl font-black tracking-tight text-gray-900">商品活力</h1>
         <p class="mt-1 text-sm text-gray-500">
-          每件商品的库存、价格与曝光/浏览/询单/支付转化。数据由本地 goofish 程序导入后同步。
+          按在售 / 下架 / 售出查看生命周期与阶段指标。数据由本地 goofish 程序导入后同步。
         </p>
       </div>
       <div class="flex items-center gap-2">
         <span class="text-xs font-semibold text-gray-500">
-          共 {{ totalCount }} 件<span v-if="isSearching" class="ml-1 text-primary">（匹配 {{ count }} 件）</span>
+          共 {{ activeTotal }} 件<span v-if="isSearching" class="ml-1 text-primary">（匹配 {{ count }} 件）</span>
         </span>
         <input v-model="keyword" class="apple-input w-56" type="search" placeholder="搜索名称 / ID / 价格" />
-        <select v-model="diagnosticFilter" class="apple-input w-36">
+        <select
+          v-if="activeGroup === 'all' || activeGroup === 'onsale'"
+          v-model="diagnosticFilter"
+          class="apple-input w-36"
+        >
           <option value="">全部诊断</option>
-          <option value="zero">零动销</option>
-          <option value="lowctr">高曝光低点击</option>
           <option value="selling">成交中</option>
-          <option value="nodata">缺数据</option>
+          <option value="new">新品观察</option>
+          <option value="no_traffic">7天无曝光</option>
+          <option value="inquiry">有询单未成交</option>
+          <option value="low_ctr">点击率偏低</option>
+          <option value="low_exposure">曝光偏少</option>
+          <option value="normal">平稳</option>
         </select>
         <button class="btn btn-outline" :disabled="loading" @click="load">
           <i class="fa-solid fa-arrows-rotate" :class="loading ? 'animate-spin' : ''" />刷新
@@ -350,7 +489,7 @@ onMounted(load)
           :key="tab.key"
           class="rounded-lg px-3 py-1.5 text-xs font-bold transition-colors"
           :class="activeGroup === tab.key ? 'bg-gray-900 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'"
-          @click="activeGroup = tab.key"
+          @click="selectGroup(tab.key)"
         >
           {{ tab.label }}
           <span class="ml-1" :class="activeGroup === tab.key ? 'text-gray-300' : 'text-gray-400'">{{ tab.count }}</span>
@@ -388,7 +527,7 @@ onMounted(load)
               </td>
             </tr>
             <tr v-for="item in items" v-else :key="item.itemId" class="cursor-pointer" @click="openProduct && openProduct(item.itemId)">
-              <td v-for="column in visibleColumns" :key="column.key" :class="alignClass(column)" :title="column.key === 'title' ? item.title : undefined">
+              <td v-for="column in visibleColumns" :key="column.key" :class="alignClass(column)" :title="cellTitle(item, column)">
                 <template v-if="column.key === 'title'">
                   <div class="flex items-center gap-2">
                     <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="28" />
@@ -406,7 +545,7 @@ onMounted(load)
                     :class="statusTone(item.cdpStatus)"
                     :title="item.cdpStatus?.event ? `事件时间：${item.cdpStatus.event.occurred_at}` : `CDP 快照：${shopStatus?.captured_at || '—'}`"
                   >
-                    {{ item.cdpStatus?.label || '—' }}
+                    {{ item.statusLabel }}
                   </span>
                 </template>
                 <template v-else-if="column.key === 'diagnostic'">
@@ -420,24 +559,18 @@ onMounted(load)
                   <span v-else class="text-gray-300">—</span>
                 </template>
                 <template v-else-if="column.key === 'price'">
-                  <span class="font-semibold text-gray-900">¥{{ cellValue(item, column) }}</span>
+                  <span class="font-semibold text-gray-900">{{ cellValue(item, column) === '—' ? '—' : `¥${cellValue(item, column)}` }}</span>
                 </template>
                 <template v-else-if="column.key === 'itemId'">
                   <span class="block w-[80px] truncate font-mono text-xs text-gray-500" :title="item.itemId">{{ item.itemId }}</span>
                 </template>
-                <template v-else-if="column.key === 'createTime'">
+                <template v-else-if="TIME_KEYS.has(column.key)">
                   <span class="whitespace-nowrap">{{ cellValue(item, column) }}</span>
                 </template>
                 <template v-else-if="column.key === 'ctr'">
                   <span :class="ctrTone(item)">
                     {{ item.metricsMissing || item.ctr === null ? '—' : item.ctr.toFixed(2) + '%' }}
                   </span>
-                </template>
-                <template v-else-if="column.key === 'inquiry'">
-                  <span :class="inquiryTone(item)">{{ cellValue(item, column) }}</span>
-                </template>
-                <template v-else-if="column.key === 'conversion'">
-                  <span :class="conversionTone(item)">{{ cellValue(item, column) }}</span>
                 </template>
                 <template v-else-if="column.metric">
                   <span :class="item.metricsMissing ? 'text-gray-300' : 'font-mono'">{{ cellValue(item, column) }}</span>
@@ -448,6 +581,9 @@ onMounted(load)
           </tbody>
         </table>
       </div>
+      <p class="text-[11px] leading-relaxed text-gray-400">
+        * 在架天数为按最早快照日期估算的下限；下架前/售出前指标取自事件前最近一份 7 天快照。
+      </p>
     </template>
 
   </div>
