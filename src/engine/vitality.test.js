@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { daysSince, diagnoseItem, exposureP75 } from './vitality.js'
+import {
+  daysSince,
+  diagnoseItem,
+  exposureP75,
+  lifecycleInfo,
+  preTerminalMetrics,
+  timeMs,
+} from './vitality.js'
 
 describe('daysSince', () => {
   it('counts whole days from createTime', () => {
@@ -14,6 +21,129 @@ describe('daysSince', () => {
     expect(daysSince('', new Date())).toBeNull()
     expect(daysSince('abc', new Date())).toBeNull()
     expect(daysSince('2026-12-07 10:00:00', new Date('2026-12-06T12:00:00'))).toBeNull()
+  })
+
+  it('uses the Beijing calendar day for UTC timestamps crossing midnight', () => {
+    expect(daysSince('2026-11-29', '2026-11-29T16:00:00Z')).toBe(1)
+  })
+})
+
+describe('timeMs', () => {
+  it('parses naive Beijing timestamps and UTC timestamps', () => {
+    expect(timeMs('2026-11-29 17:57:28')).toBe(Date.parse('2026-11-29T17:57:28+08:00'))
+    expect(timeMs('2026-11-29T16:00:00Z')).toBe(Date.parse('2026-11-30T00:00:00+08:00'))
+  })
+
+  it('returns null for empty or invalid values', () => {
+    expect(timeMs('')).toBeNull()
+    expect(timeMs('not-a-date')).toBeNull()
+  })
+})
+
+describe('lifecycleInfo', () => {
+  const row = (itemId, exposure = '100', viewCount = '10') => ({ itemId, exposure, viewCount })
+  const snap = (windowEnd, itemId = 'i1', windowStart = '2026-11-22') => ({
+    window_start: windowStart,
+    window_end: windowEnd,
+    payload: { rows: [row(itemId)] },
+  })
+
+  it('computes exact terminal and listing days when createTime exists', () => {
+    const item = {
+      createTime: '2026-12-01 08:24:42',
+      cdpStatus: { event: { occurred_at: '2026-12-05 05:31:51' } },
+    }
+    const result = lifecycleInfo(item, { today: '2026-12-16', snapshots: [] })
+    expect(result).toEqual({
+      terminalTime: '2026-12-05 05:31:51',
+      terminalDays: 11,
+      listingDays: 4,
+      listingEstimated: false,
+      basisDay: null,
+    })
+  })
+
+  it('estimates listing days from the earliest pre-event snapshot with Beijing day boundaries', () => {
+    const item = {
+      itemId: 'i1',
+      cdpStatus: { event: { occurred_at: '2026-12-14T16:30:00Z' } },
+    }
+    const snapshots = [
+      snap('2026-11-28', 'i1', '2026-11-22'),
+      snap('2026-12-14', 'i1', '2026-12-08'),
+      snap('2026-12-16', 'i1', '2026-12-10'),
+    ]
+    const result = lifecycleInfo(item, { today: '2026-12-16', snapshots })
+    expect(result.listingDays).toBe(17)
+    expect(result.listingEstimated).toBe(true)
+    expect(result.basisDay).toBe('2026-11-28')
+  })
+
+  it('returns null listing days when both createTime and snapshots are missing', () => {
+    const item = { cdpStatus: { event: { occurred_at: '2026-12-10 10:00:00' } } }
+    const result = lifecycleInfo(item, { today: '2026-12-16', snapshots: [] })
+    expect(result.listingDays).toBeNull()
+    expect(result.listingEstimated).toBe(false)
+    expect(result.basisDay).toBeNull()
+    expect(result.terminalDays).toBe(6)
+  })
+
+  it('treats items without a terminal event as on sale', () => {
+    const item = { createTime: '2026-12-10 10:00:00' }
+    const result = lifecycleInfo(item, { today: '2026-12-16', snapshots: [] })
+    expect(result).toEqual({
+      terminalTime: null,
+      terminalDays: null,
+      listingDays: 6,
+      listingEstimated: false,
+      basisDay: null,
+    })
+  })
+})
+
+describe('preTerminalMetrics', () => {
+  const snapshot = (windowEnd, rows, windowStart = '2026-12-08') => ({
+    window_start: windowStart,
+    window_end: windowEnd,
+    payload: { rows },
+  })
+
+  it('picks the latest snapshot on or before the terminal day and ignores later snapshots', () => {
+    const snapshots = [
+      snapshot('2026-12-07', [{ itemId: 'x', exposure: '100', viewCount: '10' }], '2026-12-01'),
+      snapshot('2026-12-14', [{ itemId: 'x', exposure: '200', viewCount: '50' }], '2026-12-08'),
+      snapshot('2026-12-15', [{ itemId: 'x', exposure: '999', viewCount: '99' }], '2026-12-09'),
+    ]
+    const result = preTerminalMetrics(snapshots, 'x', '2026-12-14 23:00:00')
+    expect(result).toEqual({
+      exposure: 200,
+      viewCount: 50,
+      ctr: 25,
+      windowStart: '2026-12-08',
+      windowEnd: '2026-12-14',
+    })
+  })
+
+  it('returns null metrics when the snapshot exposure is blank', () => {
+    const snapshots = [snapshot('2026-12-14', [{ itemId: 'x', exposure: '', viewCount: '5' }])]
+    const result = preTerminalMetrics(snapshots, 'x', '2026-12-15 10:00:00')
+    expect(result.exposure).toBeNull()
+    expect(result.ctr).toBeNull()
+  })
+
+  it('returns null when no pre-event snapshot contains the item', () => {
+    const snapshots = [
+      snapshot('2026-12-16', [{ itemId: 'x', exposure: '100', viewCount: '10' }]),
+      snapshot('2026-12-14', [{ itemId: 'other', exposure: '100', viewCount: '10' }]),
+    ]
+    expect(preTerminalMetrics(snapshots, 'x', '2026-12-14 10:00:00')).toBeNull()
+  })
+
+  it('includes a snapshot on the Beijing day of a UTC terminal timestamp', () => {
+    const snapshots = [snapshot('2026-12-15', [{ itemId: 'b', exposure: '10', viewCount: '2' }])]
+    const result = preTerminalMetrics(snapshots, 'b', '2026-12-14T16:30:00Z')
+    expect(result.exposure).toBe(10)
+    expect(result.ctr).toBe(20)
   })
 })
 
