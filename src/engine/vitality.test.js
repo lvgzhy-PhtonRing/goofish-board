@@ -99,6 +99,19 @@ describe('lifecycleInfo', () => {
       basisDay: null,
     })
   })
+
+  it('returns unknown durations for missing/reposted items without a terminal event', () => {
+    for (const key of ['missing', 'reposted', 'offline', 'sold']) {
+      const item = { createTime: '2026-12-01 10:00:00', cdpStatus: { key } }
+      expect(lifecycleInfo(item, { today: '2026-12-16', snapshots: [] })).toEqual({
+        terminalTime: null,
+        terminalDays: null,
+        listingDays: null,
+        listingEstimated: false,
+        basisDay: null,
+      })
+    }
+  })
 })
 
 describe('preTerminalMetrics', () => {

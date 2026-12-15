@@ -60,10 +60,21 @@ export function daysSince(createTime, today = new Date()) {
   return days >= 0 ? days : null
 }
 
+const TERMINAL_STATUS_KEYS = new Set(['offline', 'sold', 'missing', 'reposted'])
+
 /** 生命周期时长：终态（下架/售出）时间与天数、在架天数（缺失上架时间时用最早快照估算下限）。 */
 export function lifecycleInfo(item, { today = new Date(), snapshots = [] } = {}) {
   const eventTime = item?.cdpStatus?.event?.occurred_at || null
   if (!eventTime) {
+    if (TERMINAL_STATUS_KEYS.has(item?.cdpStatus?.key || '')) {
+      return {
+        terminalTime: null,
+        terminalDays: null,
+        listingDays: null,
+        listingEstimated: false,
+        basisDay: null,
+      }
+    }
     return {
       terminalTime: null,
       terminalDays: null,

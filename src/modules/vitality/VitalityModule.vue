@@ -4,9 +4,16 @@ import { fetchEvents, fetchShopStatus, fetchSnapshotSeries } from '../../service
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
 import { computeCtrLines } from '../../engine/ctrThreshold.js'
-import { diagnoseItem, lifecycleInfo, preTerminalMetrics, timeMs } from '../../engine/vitality.js'
+import {
+  TIME_KEYS,
+  buildVitalityRow,
+  filterVitalityRows,
+  mergeVitalityRows,
+  sortVitalityRows,
+  vitalityCellTitle as cellTitle,
+  vitalityCellValue as cellValue,
+} from '../../engine/vitalityRows.js'
 import DataSourceBar from '../../components/DataSourceBar.vue'
-import { formatDateTime as formatDateTimeBj } from '../../services/beijingTime.js'
 import { buildVitalityStatus } from '../../services/vitalityStatus.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 
@@ -29,7 +36,6 @@ const keyword = ref('')
 const activeGroup = ref('all')
 const diagnosticFilter = ref('')
 
-const TIME_KEYS = new Set(['createTime', 'terminalTime', 'stageTime'])
 const METRIC_COLUMNS = (prefix = '') => [
   { key: 'exposure', label: `${prefix}曝光`, align: 'center', metric: true },
   { key: 'viewCount', label: `${prefix}浏览`, align: 'center', metric: true },
@@ -105,23 +111,12 @@ const ctrLines = computed(() => {
 
 const mergedRows = computed(() => {
   const status = vitalityStatus.value
-  const base = Array.isArray(payload.value?.vitality) ? payload.value.vitality : []
-  const extras = statusAvailable.value
-    ? [...(status.offlineExtras || []), ...(status.soldExtras || [])].map((item) => ({
-        ...item,
-        metricsMissing: true,
-      }))
-    : []
-  const newRows = statusAvailable.value
-    ? (status.newCdpItems || []).map((item) => ({ ...item, metricsMissing: true }))
-    : []
-  const map = new Map()
-  for (const item of [...base, ...newRows, ...extras]) {
-    const id = String(item?.itemId || '')
-    if (!id || map.has(id)) continue
-    map.set(id, item)
-  }
-  return [...map.values()]
+  return mergeVitalityRows({
+    base: Array.isArray(payload.value?.vitality) ? payload.value.vitality : [],
+    newRows: status.newCdpItems || [],
+    extras: [...(status.offlineExtras || []), ...(status.soldExtras || [])],
+    statusAvailable: statusAvailable.value,
+  })
 })
 
 const groupTabs = computed(() => {
@@ -150,9 +145,7 @@ const eventCreateTimeById = computed(() => {
 
 const items = computed(() => {
   const status = vitalityStatus.value
-  const onSale = status.onSaleIds
   const today = new Date()
-  const keyOf = (item) => item.cdpStatus?.key || status.statusById.get(String(item.itemId || ''))?.key
   let list = mergedRows.value
   const text = keyword.value.trim().toLowerCase()
   if (text) {
@@ -165,107 +158,24 @@ const items = computed(() => {
     })
   }
   if (statusAvailable.value && activeGroup.value !== 'all') {
-    list = list.filter((item) => {
-      const itemId = String(item.itemId || '')
-      const key = keyOf(item)
-      if (activeGroup.value === 'onsale') return onSale.has(itemId)
-      if (activeGroup.value === 'offline') {
-        return !onSale.has(itemId) && (key === 'offline' || key === 'missing')
-      }
-      if (activeGroup.value === 'sold') return !onSale.has(itemId) && key === 'sold'
-      return true
+    list = filterVitalityRows(list, activeGroup.value, {
+      onSaleIds: status.onSaleIds,
+      statusById: status.statusById,
     })
   }
-  list = list.map((item) => {
-    const itemId = String(item.itemId || '')
-    const cdpStatus = item.cdpStatus || status.statusById.get(itemId) || null
-    const statusKey = cdpStatus?.key || ''
-    const event = cdpStatus?.event || null
-    const createTime = item.createTime || eventCreateTimeById.value.get(itemId) || ''
-    const lifecycle = lifecycleInfo(
-      { ...item, createTime, cdpStatus },
-      { today, snapshots: snapshots.value },
-    )
-    let exposureRaw
-    let viewRaw
-    let ctr = null
-    let metricsMissing
-    let metricWindow = ''
-    if (event) {
-      const pre = preTerminalMetrics(snapshots.value, itemId, event.occurred_at)
-      exposureRaw = pre?.exposure ?? ''
-      viewRaw = pre?.viewCount ?? ''
-      ctr = pre?.ctr ?? null
-      metricsMissing = !pre || pre.exposure === null
-      metricWindow = pre?.windowStart && pre?.windowEnd ? `${pre.windowStart}~${pre.windowEnd}` : ''
-    } else {
-      exposureRaw = item.exposure
-      viewRaw = item.viewCount
-      const exposure = parseNumber(exposureRaw)
-      const views = parseNumber(viewRaw)
-      ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
-      metricsMissing = Boolean(item.metricsMissing)
-    }
-    const diagnostic =
-      statusKey === 'onsale'
-        ? diagnoseItem(
-            { ...item, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
-            {
-              ctr,
-              ctrLow: ctrLines.value.available ? ctrLines.value.low : null,
-              today,
-            },
-          )
-        : null
-    const statusLabel =
-      statusKey === 'sold' ? event?.data?.status || '售出' : cdpStatus?.label || '—'
-    const stageTime =
-      statusKey === 'onsale' ? createTime || null : lifecycle.terminalTime || null
-    const stageDays =
-      statusKey === 'offline' || statusKey === 'missing'
-        ? lifecycle.terminalDays
-        : lifecycle.listingDays
-    const stageDaysEstimated = statusKey === 'sold' ? lifecycle.listingEstimated : false
-    return {
-      ...item,
-      itemId,
-      createTime,
-      cdpStatus,
-      exposure: exposureRaw,
-      viewCount: viewRaw,
-      ctr,
-      metricsMissing,
-      metricWindow,
-      diagnostic,
-      statusLabel,
-      terminalTime: lifecycle.terminalTime,
-      terminalDays: lifecycle.terminalDays,
-      listingDays: lifecycle.listingDays,
-      listingEstimated: lifecycle.listingEstimated,
-      basisDay: lifecycle.basisDay,
-      stageTime,
-      stageDays,
-      stageDaysEstimated,
-    }
-  })
+  list = list.map((item) =>
+    buildVitalityRow(item, {
+      statusById: status.statusById,
+      snapshots: snapshots.value,
+      ctrLow: ctrLines.value.available ? ctrLines.value.low : null,
+      today,
+      createTimeById: eventCreateTimeById.value,
+    }),
+  )
   if (diagnosticFilter.value) {
     list = list.filter((item) => item.diagnostic?.key === diagnosticFilter.value)
   }
-  const key = sortKey.value
-  const dir = sortDir.value === 'asc' ? 1 : -1
-  const valueOf = (item) => (TIME_KEYS.has(key) ? timeMs(item[key]) : parseNumber(item[key]))
-  list.sort((a, b) => {
-    const av = a[key]
-    const bv = b[key]
-    const na = valueOf(a)
-    const nb = valueOf(b)
-    if (na !== null && nb !== null) return (na - nb) * dir
-    // 非数值（含缺失指标）统一排在末尾，保证比较器可传递
-    if (na !== null) return -1
-    if (nb !== null) return 1
-    return String(av ?? '').localeCompare(String(bv ?? '')) * dir
-  })
-  return list
+  return sortVitalityRows(list, sortKey.value, sortDir.value)
 })
 
 const range = computed(() => `近${payload.value?.range || '7'}天`)
@@ -351,49 +261,6 @@ const DIAGNOSTIC_TONE = {
 
 function diagnosticTone(key) {
   return DIAGNOSTIC_TONE[key] || 'bg-gray-100 text-gray-500'
-}
-
-const INT_METRIC_KEYS = new Set(['exposure', 'viewCount'])
-
-function formatInt(value) {
-  const number = parseNumber(value)
-  return number === null ? '—' : String(Math.round(number))
-}
-
-function formatDateTime(value) {
-  return formatDateTimeBj(value, '—')
-}
-
-function cellValue(item, column) {
-  if (column.metric && item.metricsMissing) return '—'
-  if (column.key === 'listingDays' || column.key === 'terminalDays' || column.key === 'stageDays') {
-    const days = item[column.key]
-    if (days === null || days === undefined) return '—'
-    const estimated =
-      column.key === 'listingDays'
-        ? item.listingEstimated
-        : column.key === 'stageDays'
-          ? item.stageDaysEstimated
-          : false
-    return estimated ? `≥${days} 天*` : String(days)
-  }
-  const value = item[column.key]
-  if (value === null || value === undefined || value === '') return '—'
-  if (TIME_KEYS.has(column.key)) return formatDateTime(value)
-  if (INT_METRIC_KEYS.has(column.key)) return formatInt(value)
-  return value
-}
-
-function cellTitle(item, column) {
-  if (column.key === 'title') return item.title
-  if (
-    (column.key === 'listingDays' && item.listingEstimated) ||
-    (column.key === 'stageDays' && item.stageDaysEstimated)
-  ) {
-    return `最早快照 ${item.basisDay} 已存在，真实上架时间缺失`
-  }
-  if (column.metric && item.metricWindow) return `数据口径：${item.metricWindow} 7天快照`
-  return undefined
 }
 
 function alignClass(column) {
