@@ -212,6 +212,18 @@ function average(values) {
   return values.reduce((sum, value) => sum + value, 0) / values.length
 }
 
+/** 变化率展示：上升/下降/持平，带箭头与带符号百分比；空值返回 —。 */
+export function changeDisplay(change) {
+  if (change === null || change === undefined || !Number.isFinite(Number(change))) {
+    return { direction: '', text: '—' }
+  }
+  const value = Number(change)
+  const pct = Math.abs(value * 100).toFixed(1)
+  if (value > 0) return { direction: 'up', text: `↑ +${pct}%` }
+  if (value < 0) return { direction: 'down', text: `↓ -${pct}%` }
+  return { direction: 'flat', text: '→ 0.0%' }
+}
+
 /** 选中日：当天 / 前 7 天均值 / 后 7 天均值 / 变化。 */
 export function dayContext(series, day, today = new Date()) {
   const map = new Map((series || []).map((point) => [point.day, point]))
@@ -247,11 +259,20 @@ export function dayContext(series, day, today = new Date()) {
       afterState = lastDataDay && windowEnd > lastDataDay ? 'waiting' : 'insufficient'
     }
     const change = before !== null && after !== null && before !== 0 ? (after - before) / before : null
+    const currentValue = current ? current[key] : null
+    const currentChange =
+      currentValue !== null &&
+      currentValue !== undefined &&
+      before !== null &&
+      before !== 0
+        ? (currentValue - before) / before
+        : null
     metrics[key] = {
-      current: current ? current[key] : null,
+      current: currentValue,
       before,
       after,
       change,
+      currentChange,
       beforeCount: beforeValues.length,
       afterCount: afterValues.length,
       afterState,

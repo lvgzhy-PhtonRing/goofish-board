@@ -4,6 +4,7 @@ import {
   attributionActions,
   buildDailySeries,
   buildDayEvents,
+  changeDisplay,
   collectItemMeta,
   dayContext,
   mergePromoBands,
@@ -97,6 +98,45 @@ describe('dayContext', () => {
       end: '2026-11-28',
       expected: '2026-11-29',
     })
+  })
+
+  it('computes current-vs-before change even while the after window is waiting', () => {
+    const series = [
+      ...['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20'].map((day) => point(day, 100)),
+      point('2026-11-21', 90),
+    ]
+    const context = dayContext(series, '2026-11-21', '2026-11-30')
+    expect(context.metrics.showPv.current).toBe(90)
+    expect(context.metrics.showPv.before).toBe(100)
+    expect(context.metrics.showPv.currentChange).toBeCloseTo(-0.1)
+    expect(context.metrics.showPv.change).toBeNull()
+    expect(context.metrics.showPv.afterState).toBe('waiting')
+  })
+
+  it('returns null currentChange when current or before is missing or before is zero', () => {
+    const noCurrent = ['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20'].map((day) =>
+      point(day, 100),
+    )
+    expect(dayContext(noCurrent, '2026-11-21', '2026-11-30').metrics.showPv.currentChange).toBeNull()
+
+    const zeroBefore = [
+      ...['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20'].map((day) => point(day, 0)),
+      point('2026-11-21', 10),
+    ]
+    expect(dayContext(zeroBefore, '2026-11-21', '2026-11-30').metrics.showPv.currentChange).toBeNull()
+  })
+})
+
+describe('changeDisplay', () => {
+  it('formats rise and fall with arrow and signed percent', () => {
+    expect(changeDisplay(0.1234)).toEqual({ direction: 'up', text: '↑ +12.3%' })
+    expect(changeDisplay(-0.054)).toEqual({ direction: 'down', text: '↓ -5.4%' })
+  })
+
+  it('formats zero and missing changes', () => {
+    expect(changeDisplay(0)).toEqual({ direction: 'flat', text: '→ 0.0%' })
+    expect(changeDisplay(null)).toEqual({ direction: '', text: '—' })
+    expect(changeDisplay(undefined)).toEqual({ direction: '', text: '—' })
   })
 })
 
