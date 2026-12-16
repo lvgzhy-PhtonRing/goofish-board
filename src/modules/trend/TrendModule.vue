@@ -9,7 +9,7 @@ import {
   fetchSnapshotSeries,
 } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
-import { afterWindow, attributionActions, buildDailySeries, buildDayEvents, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
+import { afterWindow, attributionActions, buildDailySeries, buildDayEvents, changeDisplay, collectItemMeta, dayContext, METRIC_KEYS, pickDefaultDay, soldGroupSummary } from '../../engine/trend.js'
 import { buildAlerts } from '../../engine/alerts.js'
 import { compare } from '../../engine/attribution.js'
 import { mergeEvents } from '../../services/eventMerge.js'
@@ -84,6 +84,17 @@ function formatMetricValue(value, format) {
   if (format === 'percent') return `${(Number(value) * 100).toFixed(1)}%`
   if (format === 'money') return `¥${Number(value).toFixed(0)}`
   return Number(value).toFixed(0)
+}
+
+function changeText(change) {
+  return changeDisplay(change).text
+}
+
+function changeTone(change) {
+  const direction = changeDisplay(change).direction
+  if (direction === 'up') return 'text-success'
+  if (direction === 'down') return 'text-danger'
+  return 'text-gray-400'
 }
 
 const currentGroup = computed(
@@ -523,14 +534,15 @@ onMounted(load)
         <p class="text-sm font-bold text-gray-800">{{ selected || '未选日期' }} 大盘</p>
         <p class="mt-1 text-[11px] text-gray-400">同期变化，不代表由当天动作引起</p>
         <div class="mt-2 overflow-x-auto">
-          <table class="apple-table min-w-[520px]">
+          <table class="apple-table min-w-[640px]">
             <thead>
               <tr>
                 <th>指标</th>
                 <th>当天</th>
                 <th>前 7 天均值</th>
                 <th>后 7 天均值</th>
-                <th>变化</th>
+                <th title="当天相对前 7 天均值">当日较前 7 天</th>
+                <th title="后 7 天均值相对前 7 天均值">前→后变化</th>
               </tr>
             </thead>
             <tbody>
@@ -539,7 +551,7 @@ onMounted(load)
                   v-if="metric.group && (index === 0 || CONTEXT_METRICS[index - 1].group !== metric.group)"
                   class="bg-gray-50/70"
                 >
-                  <td colspan="5" class="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                  <td colspan="6" class="text-[11px] font-bold uppercase tracking-wider text-gray-500">
                     {{ metric.group }}
                   </td>
                 </tr>
@@ -567,12 +579,28 @@ onMounted(load)
                     </span>
                     <span v-else>数据不足</span>
                   </td>
-                  <td class="font-mono">
-                    {{
-                      context?.metrics[metric.key].change === null
-                        ? '—'
-                        : `${(context.metrics[metric.key].change * 100).toFixed(1)}%`
-                    }}
+                  <td
+                    class="font-mono font-semibold"
+                    :class="changeTone(context?.metrics[metric.key].currentChange)"
+                    title="当天相对前 7 天均值"
+                  >
+                    {{ changeText(context?.metrics[metric.key].currentChange) }}
+                  </td>
+                  <td
+                    class="font-mono font-semibold"
+                    :class="changeTone(context?.metrics[metric.key].change)"
+                    title="后 7 天均值相对前 7 天均值"
+                  >
+                    <template v-if="context?.metrics[metric.key].change !== null && context?.metrics[metric.key].change !== undefined">
+                      {{ changeText(context.metrics[metric.key].change) }}
+                    </template>
+                    <span
+                      v-else-if="context?.metrics[metric.key].afterState === 'waiting'"
+                      class="font-normal text-gray-400"
+                    >
+                      待更新
+                    </span>
+                    <span v-else class="font-normal text-gray-400">—</span>
                   </td>
                 </tr>
               </template>
@@ -580,7 +608,7 @@ onMounted(load)
           </table>
         </div>
         <p class="mt-2 text-[11px] text-gray-400">
-          当天与后 7 天按完整自然日结算；今日指标次日更新。
+          箭头表示变化方向：↑ 上升（绿）、↓ 下降（红）；当天与后 7 天按完整自然日结算，今日指标次日更新。
         </p>
       </div>
 
