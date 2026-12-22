@@ -131,4 +131,14 @@ describe('buildManualSoldEvent', () => {
     const bare = buildManualSoldEvent({ itemId: 'i3', now: new Date('2026-12-22T02:00:00Z') })
     expect(bare.data).toEqual({ title: '', price: '', picUrl: '', createTime: '', source: 'user' })
   })
+
+  it('keeps numeric zero from item fields', () => {
+    const event = buildManualSoldEvent({
+      itemId: 'i4',
+      item: { title: 'Z', price: 0 },
+      events: [{ item_id: 'i4', type: 'offline', data: { price: '88' } }],
+      now: new Date('2026-12-22T02:00:00Z'),
+    })
+    expect(event.data.price).toBe('0')
+  })
 })

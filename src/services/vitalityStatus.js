@@ -12,6 +12,14 @@ function eventKey(event) {
   return String(event?.item_id || event?.itemId || '')
 }
 
+/** 事件时间比较：优先按时间戳，非法时间退回字符串比较。 */
+function isNewer(a, b) {
+  const ta = Date.parse(String(a?.occurred_at || ''))
+  const tb = Date.parse(String(b?.occurred_at || ''))
+  if (Number.isFinite(ta) && Number.isFinite(tb)) return ta > tb
+  return String(a?.occurred_at || '') > String(b?.occurred_at || '')
+}
+
 /**
  * 合并商品活力、最新 CDP 在售快照与生命周期事件。
  * 只有完整快照才用于判断「下架/售出」；无快照时全部标为未知，避免误判。
@@ -47,7 +55,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     const prev = eventById.get(key)
     const rank = EVENT_RANK[event.type] || 0
     const prevRank = prev ? EVENT_RANK[prev.type] || 0 : 0
-    const newer = !prev || String(event.occurred_at || '') > String(prev.occurred_at || '')
+    const newer = !prev || isNewer(event, prev)
     if (!prev || rank > prevRank || (rank === prevRank && newer)) {
       eventById.set(key, event)
     }
@@ -60,6 +68,16 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     if (event?.type !== 'repost') continue
     const oldId = String(event?.data?.oldItemId || event?.data?.matched || '')
     if (oldId && oldId !== String(event?.item_id || '')) repostedOldIds.add(oldId)
+  }
+
+  const manualSoldById = new Map()
+  for (const event of events || []) {
+    if (event?.type !== 'sold') continue
+    if (String(event?.data?.source || '') !== 'user') continue
+    const key = eventKey(event)
+    if (!key) continue
+    const prev = manualSoldById.get(key)
+    if (!prev || isNewer(event, prev)) manualSoldById.set(key, event)
   }
 
   const statusById = new Map()
@@ -75,6 +93,11 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
       continue
     }
     const event = eventById.get(itemId)
+    // 手动判定售出优先于任何平台事件，避免被后续 CDP sold/交易成功 覆盖
+    if (manualSoldById.has(itemId)) {
+      statusById.set(itemId, { key: 'sold', label: '售出', event: manualSoldById.get(itemId) || event })
+      continue
+    }
     if (event?.type === 'sold') {
       statusById.set(itemId, { key: 'sold', label: '售出', event })
       continue
@@ -95,7 +118,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
   const RECENT_MS = 30 * 24 * 3600 * 1000
   const latestMs = (() => {
     let max = 0
-    for (const event of eventById.values()) {
+    for (const event of [...eventById.values(), ...manualSoldById.values()]) {
       const t = Date.parse(String(event.occurred_at || ''))
       if (Number.isFinite(t) && t > max) max = t
     }
@@ -111,26 +134,28 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
   const missingExtra = []
   const offlineExtras = []
   const soldExtras = []
-  for (const [itemId, event] of eventById.entries()) {
+  for (const [itemId, baseEvent] of eventById.entries()) {
     if (vitalityIds.has(itemId)) continue
     if (onSaleIds.has(itemId)) continue
     if (repostedOldIds.has(itemId)) continue
-    if (!withinRecent(event)) continue
-    const data = event?.data || {}
-    // 已付款的待发货/已发货/待收货都算售出；交易成功的历史/预定单不合成；
-    // 手动判定售出（source=user）没有平台状态，同样视为可见
-    const manualSold = event?.type === 'sold' && String(data.source || '') === 'user'
-    if (event?.type === 'sold' && !manualSold && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
+    const manualEvent = manualSoldById.get(itemId) || null
+    // 手动判定售出优先：即使之后同步到 CDP 的「交易成功」等不可见状态，合成行仍保留
+    const effective = manualEvent && (!baseEvent || isNewer(manualEvent, baseEvent)) ? manualEvent : baseEvent
+    if (!withinRecent(effective)) continue
+    const data = effective?.data || {}
+    const isSold = effective?.type === 'sold'
+    const manualSold = Boolean(manualEvent) && isSold
+    if (isSold && !manualSold && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
     const meta = metaById.get(itemId) || {}
     const row = {
       itemId,
       title: data.title || meta.title || '',
       price: data.amount || data.price || meta.price || '',
       picUrl: data.picUrl || meta.picUrl || '',
-      cdpStatus: { key: event?.type === 'sold' ? 'sold' : 'offline', label: event?.type === 'sold' ? '售出' : '下架', event },
+      cdpStatus: { key: isSold ? 'sold' : 'offline', label: isSold ? '售出' : '下架', event: effective },
     }
     missingExtra.push(row)
-    if (event?.type === 'sold') soldExtras.push(row)
+    if (isSold) soldExtras.push(row)
     else offlineExtras.push(row)
   }
 

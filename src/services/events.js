@@ -39,7 +39,7 @@ export function buildManualSoldEvent({ itemId, item = null, events = [], now = n
     if (String(event?.item_id || '') !== id) continue
     const data = event?.data || {}
     for (const key of Object.keys(meta)) {
-      if (!meta[key] && data[key] !== undefined && data[key] !== null) {
+      if (meta[key] === '' && data[key] !== undefined && data[key] !== null) {
         meta[key] = String(data[key])
       }
     }
@@ -47,7 +47,8 @@ export function buildManualSoldEvent({ itemId, item = null, events = [], now = n
   const at = now instanceof Date ? now : new Date(now)
   const pick = (key) => {
     const value = item?.[key]
-    return String(value || meta[key] || '')
+    if (value !== undefined && value !== null && value !== '') return String(value)
+    return String(meta[key] ?? '')
   }
   return {
     item_id: id,

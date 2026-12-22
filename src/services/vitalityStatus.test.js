@@ -253,4 +253,21 @@ describe('手动判定售出', () => {
     }
     expect(canMarkSold(null)).toBe(false)
   })
+
+  it('keeps a manually sold synthetic row when a newer platform sold event arrives', () => {
+    const result = buildVitalityStatus([item('a')], shopStatus(['a']), [
+      { item_id: 'x', type: 'sold', occurred_at: '2026-12-22T10:00:00+08:00', data: { title: 'X', source: 'user' } },
+      { item_id: 'x', type: 'sold', occurred_at: '2026-12-22T11:00:00+08:00', data: { title: 'X', status: '交易成功' } },
+    ])
+    expect(result.soldExtras.map((entry) => entry.itemId)).toEqual(['x'])
+    expect(result.soldCount).toBe(1)
+  })
+
+  it('compares occurred_at by time, not string, when offsets differ', () => {
+    const result = buildVitalityStatus([item('x')], shopStatus(['other']), [
+      { item_id: 'x', type: 'sold', occurred_at: '2026-12-22T02:00:00.000Z', data: { source: 'user', title: '手动' } },
+      { item_id: 'x', type: 'sold', occurred_at: '2026-12-22T09:30:00+08:00', data: { status: '交易成功', title: 'CDP' } },
+    ])
+    expect(result.statusById.get('x').event.data.source).toBe('user')
+  })
 })
