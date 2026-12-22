@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { fetchEvents, fetchSnapshotSeries } from '../services/automationApi.js'
+import { fetchEvents, fetchShopStatus, fetchSnapshotSeries, insertEvent } from '../services/automationApi.js'
 import { loadRow } from '../services/supabaseClient.js'
-import { eventDay, toDay } from '../services/events.js'
+import { buildManualSoldEvent, eventDay, toDay } from '../services/events.js'
+import { buildVitalityStatus, canMarkSold } from '../services/vitalityStatus.js'
 import { formatDate as formatDateBj, formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
 import { itemDailySeries } from '../engine/itemDaily.js'
 import ProductThumb from './ProductThumb.vue'
@@ -16,11 +17,13 @@ const props = defineProps({
   itemId: { type: String, default: '' },
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'changed'])
 
 const loading = ref(false)
 const error = ref('')
+const busy = ref(false)
 const item = ref(null)
+const shopStatus = ref(null)
 const snapshots = ref([])
 const events = ref([])
 const dailyData = ref(null)
@@ -28,6 +31,19 @@ const dailyData = ref(null)
 const dailyRows = computed(() =>
   itemDailySeries(dailyData.value, props.itemId).slice(-14),
 )
+
+const itemStatus = computed(() => {
+  const id = String(props.itemId || '')
+  if (!id) return null
+  const status = buildVitalityStatus(
+    [item.value || { itemId: id }],
+    shopStatus.value,
+    events.value,
+  )
+  return status.cdpAvailable ? status.statusById.get(id) || null : null
+})
+
+const markable = computed(() => canMarkSold(itemStatus.value))
 
 function dailyValue(value) {
   return value === null || value === undefined ? '—' : String(Math.round(value))
@@ -164,22 +180,47 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [{ payload: vitality }, snaps, eventRows] = await Promise.all([
+    const [{ payload: vitality }, status, snaps, eventRows] = await Promise.all([
       loadRow(props.config, 'goofish_vitality', props.session, {
         onSession: props.onSession || undefined,
       }),
+      fetchShopStatus(props.config, props.session, props.onSession || undefined).catch(() => null),
       fetchSnapshotSeries(props.config, props.session, props.onSession || undefined).catch(() => []),
       fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
     ])
     const list = Array.isArray(vitality?.vitality) ? vitality.vitality : []
     item.value = list.find((entry) => String(entry.itemId) === props.itemId) || null
     dailyData.value = vitality?.daily || null
+    shopStatus.value = status || null
     snapshots.value = snaps
     events.value = Array.isArray(eventRows) ? eventRows : []
   } catch (err) {
     error.value = err?.message || '读取商品详情失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function markSold() {
+  if (busy.value) return
+  const event = buildManualSoldEvent({
+    itemId: props.itemId,
+    item: item.value,
+    events: events.value,
+    now: new Date(),
+  })
+  const label = event.data.title || props.itemId
+  if (!window.confirm(`确认将「${label}」判定为售出？将写入一条手动售出记录。`)) return
+  busy.value = true
+  error.value = ''
+  try {
+    await insertEvent(props.config, props.session, event, props.onSession || undefined)
+    await load()
+    emit('changed')
+  } catch (err) {
+    error.value = err?.message || '判定售出失败'
+  } finally {
+    busy.value = false
   }
 }
 
@@ -195,7 +236,17 @@ watch(
     <aside class="glass-modal ml-auto flex h-full w-full max-w-lg flex-col overflow-y-auto p-6">
       <div class="flex items-start justify-between gap-3">
         <h3 class="text-lg font-black text-gray-900">商品详情</h3>
-        <button class="btn btn-outline btn-sm" @click="emit('close')">关闭</button>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="markable"
+            class="btn btn-primary btn-sm"
+            :disabled="busy"
+            @click="markSold"
+          >
+            {{ busy ? '提交中…' : '判定为售出' }}
+          </button>
+          <button class="btn btn-outline btn-sm" @click="emit('close')">关闭</button>
+        </div>
       </div>
 
       <p v-if="error" class="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-danger">

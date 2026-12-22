@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { fetchEvents, fetchShopStatus, fetchSnapshotSeries } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { parseNumber } from '../../engine/republish.js'
@@ -21,6 +21,7 @@ const props = defineProps({
   config: { type: Object, required: true },
   session: { type: Object, default: null },
   onSession: { type: Function, default: null },
+  refreshKey: { type: Number, default: 0 },
 })
 
 const loading = ref(true)
@@ -291,6 +292,13 @@ async function load() {
 }
 
 onMounted(load)
+
+watch(
+  () => props.refreshKey,
+  () => {
+    void load()
+  },
+)
 </script>
 
 <template>

@@ -37,9 +37,13 @@ provide('openAction', (preset = {}) => {
   actionOpen.value = true
 })
 const drawerItem = ref('')
+const dataRefreshKey = ref(0)
 provide('openProduct', (itemId) => {
   drawerItem.value = String(itemId || '')
 })
+function handleProductChanged() {
+  dataRefreshKey.value += 1
+}
 const config = ref(null)
 const configError = ref('')
 const session = ref(null)
@@ -181,6 +185,7 @@ onMounted(() => {
           :open="!!drawerItem"
           :item-id="drawerItem"
           @close="drawerItem = ''"
+          @changed="handleProductChanged"
         />
         <TrendModule
           v-if="currentTab === 'trend'"
@@ -193,6 +198,7 @@ onMounted(() => {
           :config="config"
           :session="session"
           :on-session="onSession"
+          :refresh-key="dataRefreshKey"
         />
         <RepublishModule
           v-else-if="currentTab === 'republish'"
