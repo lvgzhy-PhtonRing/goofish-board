@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildVitalityStatus } from './vitalityStatus.js'
+import { buildVitalityStatus, canMarkSold } from './vitalityStatus.js'
 
 const item = (itemId) => ({ itemId, title: `item ${itemId}`, price: '10.00' })
 
@@ -222,5 +222,35 @@ describe('下架/售出拆分与重发关联（2026-12-04 需求）', () => {
     expect(result.soldExtras.map((entry) => entry.itemId)).toEqual(['new1'])
     expect(result.offlineCount).toBe(0)
     expect(result.missingExtra.map((entry) => entry.itemId)).toEqual(['new1'])
+  })
+})
+
+describe('手动判定售出', () => {
+  it('keeps manually sold synthetic rows visible in sold extras', () => {
+    const result = buildVitalityStatus([item('a')], shopStatus(['a']), [
+      { item_id: 'x', type: 'offline', occurred_at: '2026-12-21T10:00:00+08:00', data: { title: 'X' } },
+      { item_id: 'x', type: 'sold', occurred_at: '2026-12-22T10:00:00+08:00', data: { title: 'X', source: 'user' } },
+    ])
+    expect(result.soldExtras.map((entry) => entry.itemId)).toEqual(['x'])
+    expect(result.offlineExtras).toEqual([])
+    expect(result.soldCount).toBe(1)
+    expect(result.offlineCount).toBe(0)
+  })
+
+  it('still hides non-manual sold extras without a visible platform status', () => {
+    const result = buildVitalityStatus([item('a')], shopStatus(['a']), [
+      { item_id: 'y', type: 'sold', occurred_at: '2026-12-22T10:00:00+08:00', data: { source: 'cdp' } },
+    ])
+    expect(result.soldExtras).toEqual([])
+    expect(result.soldCount).toBe(0)
+  })
+
+  it('allows marking only offline and missing items as sold', () => {
+    expect(canMarkSold({ key: 'offline' })).toBe(true)
+    expect(canMarkSold({ key: 'missing' })).toBe(true)
+    for (const key of ['onsale', 'sold', 'reposted', 'unknown']) {
+      expect(canMarkSold({ key })).toBe(false)
+    }
+    expect(canMarkSold(null)).toBe(false)
   })
 })

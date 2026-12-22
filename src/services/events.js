@@ -31,6 +31,38 @@ export function buildEventKey(event) {
   return ''
 }
 
+// 手动判定售出：item 字段优先，缺失时按事件顺序取首个非空值兜底
+export function buildManualSoldEvent({ itemId, item = null, events = [], now = new Date() } = {}) {
+  const id = String(itemId || '')
+  const meta = { title: '', price: '', picUrl: '', createTime: '' }
+  for (const event of events || []) {
+    if (String(event?.item_id || '') !== id) continue
+    const data = event?.data || {}
+    for (const key of Object.keys(meta)) {
+      if (!meta[key] && data[key] !== undefined && data[key] !== null) {
+        meta[key] = String(data[key])
+      }
+    }
+  }
+  const at = now instanceof Date ? now : new Date(now)
+  const pick = (key) => {
+    const value = item?.[key]
+    return String(value || meta[key] || '')
+  }
+  return {
+    item_id: id,
+    type: 'sold',
+    occurred_at: at.toISOString(),
+    data: {
+      title: pick('title'),
+      price: pick('price'),
+      picUrl: pick('picUrl'),
+      createTime: pick('createTime'),
+      source: 'user',
+    },
+  }
+}
+
 // 统一日期：空值返回 null；YYYY-MM-DD 或无时区本地时间串直接取前 10 位（本身是北京时间）；
 // 带 Z 或偏移的时间按北京时间换算。
 const DATE_ONLY_RE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/

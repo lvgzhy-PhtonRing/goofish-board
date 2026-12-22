@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beijingDay, buildEventKey, eventDay, toDay } from './events.js'
+import { beijingDay, buildEventKey, buildManualSoldEvent, eventDay, toDay } from './events.js'
 
 describe('beijingDay', () => {
   it('formats date in Asia/Shanghai', () => {
@@ -99,5 +99,36 @@ describe('eventDay', () => {
     expect(
       eventDay({ type: 'edit', occurred_at: '2026-11-30T10:00:00+08:00' }),
     ).toBe('2026-11-30')
+  })
+})
+
+describe('buildManualSoldEvent', () => {
+  it('builds a manual sold event from item fields at click time', () => {
+    const event = buildManualSoldEvent({
+      itemId: 'i1',
+      item: { title: 'T', price: '88', picUrl: 'p', createTime: '2026-12-01 10:00:00' },
+      events: [],
+      now: new Date('2026-12-22T02:00:00Z'),
+    })
+    expect(event).toEqual({
+      item_id: 'i1',
+      type: 'sold',
+      occurred_at: '2026-12-22T02:00:00.000Z',
+      data: { title: 'T', price: '88', picUrl: 'p', createTime: '2026-12-01 10:00:00', source: 'user' },
+    })
+    expect(buildEventKey(event)).toBe('sold:i1:2026-12-22')
+  })
+
+  it('falls back to existing event meta and empty strings', () => {
+    const fromMeta = buildManualSoldEvent({
+      itemId: 'i2',
+      item: null,
+      events: [{ item_id: 'i2', type: 'offline', data: { title: 'X', price: '10', picUrl: 'http://p' } }],
+      now: new Date('2026-12-22T02:00:00Z'),
+    })
+    expect(fromMeta.data).toEqual({ title: 'X', price: '10', picUrl: 'http://p', createTime: '', source: 'user' })
+
+    const bare = buildManualSoldEvent({ itemId: 'i3', now: new Date('2026-12-22T02:00:00Z') })
+    expect(bare.data).toEqual({ title: '', price: '', picUrl: '', createTime: '', source: 'user' })
   })
 })

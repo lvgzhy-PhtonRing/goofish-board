@@ -3,6 +3,11 @@ const EVENT_RANK = { offline: 1, sold: 2 }
 // 「交易成功」多为历史/预定单（从未上架），为避免刷出大量幻影行仍排除。
 const SOLD_VISIBLE_STATUS = new Set(['待发货', '已发货', '等待卖家发货', '等待买家收货'])
 
+/** 下架（含 CDP 已无）商品才允许在详情里手动判定为售出。 */
+export function canMarkSold(status) {
+  return status?.key === 'offline' || status?.key === 'missing'
+}
+
 function eventKey(event) {
   return String(event?.item_id || event?.itemId || '')
 }
@@ -112,8 +117,10 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     if (repostedOldIds.has(itemId)) continue
     if (!withinRecent(event)) continue
     const data = event?.data || {}
-    // 已付款的待发货/已发货/待收货都算售出；交易成功的历史/预定单不合成
-    if (event?.type === 'sold' && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
+    // 已付款的待发货/已发货/待收货都算售出；交易成功的历史/预定单不合成；
+    // 手动判定售出（source=user）没有平台状态，同样视为可见
+    const manualSold = event?.type === 'sold' && String(data.source || '') === 'user'
+    if (event?.type === 'sold' && !manualSold && !SOLD_VISIBLE_STATUS.has(String(data.status || ''))) continue
     const meta = metaById.get(itemId) || {}
     const row = {
       itemId,
