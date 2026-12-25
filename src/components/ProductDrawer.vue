@@ -5,6 +5,9 @@ import { loadRow } from '../services/supabaseClient.js'
 import { buildManualSoldEvent, eventDay, toDay } from '../services/events.js'
 import { buildVitalityStatus, canMarkSold } from '../services/vitalityStatus.js'
 import { revokeSoldEvents } from '../services/markOffline.js'
+import { createCloudStore } from '../services/cloudState.js'
+import { createRepublishStore } from '../engine/republishStore.js'
+import { reclassifyRepost } from '../services/reclassifyRepost.js'
 import { formatDate as formatDateBj, formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
 import { itemDailySeries } from '../engine/itemDaily.js'
 import ProductThumb from './ProductThumb.vue'
@@ -19,6 +22,17 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'changed'])
+
+const cloud = createCloudStore({
+  config: props.config,
+  getSession: () => props.session,
+  onSession: props.onSession || undefined,
+})
+const store = createRepublishStore(cloud)
+
+const repostOpen = ref(false)
+const repostKeyword = ref('')
+const repostNewId = ref('')
 
 const loading = ref(false)
 const error = ref('')
@@ -78,7 +92,7 @@ const repostLink = computed(() => {
     if (String(event.item_id) !== id) continue
     const oldId = String(event.data?.oldItemId || event.data?.matched || '')
     if (!oldId) continue
-    return { oldId, switchDay: eventDay(event) }
+    return { oldId, switchDay: toDay(event.data?.createTime) || eventDay(event) }
   }
   return null
 })
@@ -177,6 +191,33 @@ const lineage = computed(() => {
   return chain
 })
 
+// 候选 = 当前在售快照里的其它商品，按上架时间倒序
+const repostCandidates = computed(() => {
+  const currentId = String(props.itemId || '')
+  const rows = Array.isArray(shopStatus.value?.payload?.items) ? shopStatus.value.payload.items : []
+  const list = rows
+    .map((entry) => ({
+      itemId: String(entry?.itemId || ''),
+      title: String(entry?.title || ''),
+      price: String(entry?.price ?? ''),
+      createTime: String(entry?.createTime || ''),
+      picUrl: String(entry?.picUrl || ''),
+    }))
+    .filter((entry) => entry.itemId && entry.itemId !== currentId)
+    .sort((a, b) => b.createTime.localeCompare(a.createTime))
+  const keyword = String(repostKeyword.value || '').trim().toLowerCase()
+  const matched = keyword
+    ? list.filter(
+        (entry) => entry.title.toLowerCase().includes(keyword) || entry.itemId.includes(keyword),
+      )
+    : list
+  return matched.slice(0, 100)
+})
+
+const repostSelected = computed(
+  () => repostCandidates.value.find((entry) => entry.itemId === repostNewId.value) || null,
+)
+
 async function load() {
   if (!props.open || !props.itemId) return
   loading.value = true
@@ -248,6 +289,60 @@ async function markOffline() {
   }
 }
 
+function toggleRepost() {
+  repostOpen.value = !repostOpen.value
+  repostKeyword.value = ''
+  repostNewId.value = ''
+}
+
+async function submitRepostLink() {
+  const oldId = String(props.itemId || '')
+  const selected = repostSelected.value
+  if (!oldId || !selected || busy.value) return
+  const oldLabel = item.value?.title || oldId
+  if (!window.confirm(`确认「${oldLabel}」已重发为「${selected.title || selected.itemId}」？将把该商品的上新记录改为重发。`)) return
+  busy.value = true
+  error.value = ''
+  try {
+    // 先同步重发看板池状态，再改写云端事件：事件一改商品就离开「下架」，必须先保留可重试路径
+    await store.reclassifyAsRepost(
+      selected.itemId,
+      oldId,
+      {
+        title: selected.title,
+        price: selected.price,
+        createTime: selected.createTime,
+        picUrl: selected.picUrl,
+        matchedTitle: item.value?.title || '',
+        matchedPrice: item.value?.price || '',
+        matchedCreateTime: item.value?.createTime || null,
+      },
+      new Date(),
+    )
+    await reclassifyRepost({
+      config: props.config,
+      session: props.session,
+      onSession: props.onSession || undefined,
+      newItemId: selected.itemId,
+      oldItemId: oldId,
+      meta: {
+        title: selected.title,
+        price: selected.price,
+        createTime: selected.createTime,
+        picUrl: selected.picUrl,
+      },
+    })
+    await load()
+    emit('changed')
+    repostOpen.value = false
+    repostNewId.value = ''
+  } catch (err) {
+    error.value = err?.message || '重发关联失败'
+  } finally {
+    busy.value = false
+  }
+}
+
 watch(
   () => [props.open, props.itemId],
   () => void load(),
@@ -276,6 +371,9 @@ watch(
             @click="markOffline"
           >
             {{ busy ? '提交中…' : '判定为下架' }}
+          </button>
+          <button v-if="markable" class="btn btn-outline btn-sm" :disabled="busy" @click="toggleRepost">
+            {{ repostOpen ? '收起' : '已经重发' }}
           </button>
           <button class="btn btn-outline btn-sm" @click="emit('close')">关闭</button>
         </div>
@@ -359,6 +457,29 @@ watch(
               </tbody>
             </table>
           </div>
+        </section>
+
+        <section v-if="repostOpen" class="mt-5 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+          <p class="text-sm font-bold text-gray-800">这件商品是否已重发为新商品？</p>
+          <p v-if="!repostCandidates.length" class="mt-2 text-xs text-gray-500">
+            在售快照不可用或没有可选的商品。
+          </p>
+          <template v-else>
+            <input v-model="repostKeyword" class="apple-input mt-2 text-xs" placeholder="搜索标题或 ID…" />
+            <select v-model="repostNewId" class="apple-input mt-2 text-xs">
+              <option value="">选择重发后上架的商品</option>
+              <option v-for="candidate in repostCandidates" :key="candidate.itemId" :value="candidate.itemId">
+                {{ candidate.itemId }} {{ candidate.title || '（无标题）' }}{{ candidate.price ? ` · ¥${candidate.price}` : '' }}{{ candidate.createTime ? ` · 上架 ${formatDateBj(candidate.createTime)}` : '' }}
+              </option>
+            </select>
+            <button
+              class="btn btn-primary btn-sm mt-2"
+              :disabled="!repostSelected || busy"
+              @click="submitRepostLink"
+            >
+              <i class="fa-solid fa-right-left mr-1" />{{ busy ? '提交中…' : '确认关联' }}
+            </button>
+          </template>
         </section>
 
         <section v-if="lineage.length > 1" class="mt-5">
