@@ -1029,11 +1029,67 @@ describe('reclassifyAsRepost', () => {
     expect(log.remark).toContain('已改为重发')
   })
 
+  it('keeps the new listing own fields when the item is not in the vitality cache', async () => {
+    const { store, backend } = setup(NOW, [])
+    await store.confirmNewListing('new-1', { title: '新品标题', price: '199' }, NOW)
+    await store.reclassifyAsRepost(
+      'new-1',
+      'old-1',
+      { title: '新品标题', price: '199', createTime: '2026-11-20 10:00:00' },
+      NOW,
+    )
+    expect(pool(backend)['new-1'].title).toBe('新品标题')
+    expect(pool(backend)['new-1'].price).toBe('199')
+    expect(pool(backend)['new-1'].createTime).toBeTruthy()
+  })
+
+  it('keeps the repost protection reason after the new item enters the cache', async () => {
+    const { store } = setup(NOW, [makeItem('new-1', NOW, { ageDays: 3 })])
+    await store.confirmNewListing('new-1', {}, NOW)
+    await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
+
+    const dashboard = await store.getDashboard(NOW)
+    const entry = dashboard.protected.find((row) => row.itemId === 'new-1')
+    expect(entry.protectionReason).toBe('WAITING_NEW_LISTING_DATA')
+  })
+
   it('is idempotent for the same pair', async () => {
     const { store, backend } = setup(NOW, [])
     await store.confirmNewListing('new-1', {}, NOW)
     await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
     await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
     expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(1)
+  })
+
+  it('exposes republish rounds per pool item for the confirm warning', async () => {
+    const { store } = setup(NOW, [])
+    await store.confirmNewListing('new-1', {}, NOW)
+    await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
+
+    const dashboard = await store.getDashboard(NOW)
+    expect(dashboard.pool_rounds['new-1']).toBe(1)
+  })
+
+  it('ignores NEW_LISTING logs without an item id', async () => {
+    const initial = {
+      pool: {},
+      logs: [
+        {
+          logId: 1,
+          relatedItemId: null,
+          title: '',
+          repostRound: 0,
+          action: 'NEW_LISTING',
+          createdAt: '',
+          remark: '',
+          data: {},
+        },
+      ],
+      nextLogId: 2,
+    }
+    const { store } = setup(NOW, [], { initial })
+
+    const dashboard = await store.getDashboard(NOW)
+    expect(dashboard.new_listing_ids).toEqual([])
   })
 })

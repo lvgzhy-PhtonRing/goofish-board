@@ -98,6 +98,26 @@ describe('buildVitalityRow', () => {
     expect(row.statusLabel).toBe('在售')
   })
 
+  it('keeps the real diagnosis for a reposted item that is already selling', () => {
+    const item = {
+      itemId: 'rp',
+      title: 'Repost',
+      createTime: '2026-12-14 10:00:00',
+      exposure: '200',
+      viewCount: '20',
+      inquiry: '0',
+      payCount: '1',
+      repost: { oldItemId: 'old', at: '2026-12-13 10:00:00' },
+    }
+    const row = buildVitalityRow(item, {
+      statusById: new Map([['rp', { key: 'onsale', label: '在售' }]]),
+      snapshots: [],
+      ctrLow: 2,
+      today: '2026-12-16',
+    })
+    expect(row.diagnostic?.key).toBe('selling')
+  })
+
   it('uses pre-terminal snapshot metrics instead of current metrics for offline rows', () => {
     const item = {
       itemId: 'off',

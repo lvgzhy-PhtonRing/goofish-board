@@ -136,6 +136,13 @@ const reclassifyOptions = computed(() => {
     .slice(0, 100)
 })
 
+// 所选旧商品已完成的轮次；达到两轮上限后新商品会直接归档，确认前提示
+const reclassifyRoundWarning = computed(() => {
+  const oldId = String(reclassifyOldId.value || '')
+  if (!oldId) return 0
+  return Number(dashboard.value?.pool_rounds?.[oldId] || 0)
+})
+
 const manualFiltered = computed(() => {
   const text = manualKeyword.value.trim().toLowerCase()
   if (!text) return manualItems.value
@@ -305,7 +312,12 @@ async function confirmReclassify() {
   const ok = await runAction(
     `reclassify:${newId}`,
     async () => {
-      await store.reclassifyAsRepost(newId, oldId, {}, new Date())
+      await store.reclassifyAsRepost(
+        newId,
+        oldId,
+        { title: item.title, price: item.price, createTime: item.createTime, picUrl: item.picUrl },
+        new Date(),
+      )
       await reclassifyRepost({
         config: props.config,
         session: props.session,
@@ -1023,6 +1035,9 @@ onUnmounted(() => {
               {{ candidate.title || candidate.itemId }} · ¥{{ candidate.price }}
             </option>
           </select>
+          <p v-if="reclassifyRoundWarning >= 1" class="mt-2 text-xs text-amber-700">
+            <i class="fa-solid fa-triangle-exclamation mr-1" />该旧商品已完成 {{ reclassifyRoundWarning }} 轮重发，确认后新商品将进入归档（两轮上限）
+          </p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button class="btn btn-primary btn-sm" :disabled="!reclassifyOldId || !!actionKey" @click="confirmReclassify">
               <i

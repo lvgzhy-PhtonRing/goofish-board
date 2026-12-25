@@ -20,6 +20,10 @@ describe('reclassifyRepost', () => {
     expect(d.revokeEvent).toHaveBeenCalledWith({}, {}, 'e1', undefined)
     expect(out.revokedId).toBe('e1')
     expect(d.insertEvent).toHaveBeenCalledTimes(1)
+    // 先写 repost 再撤销 discovered，避免中途失败留下空档
+    expect(d.insertEvent.mock.invocationCallOrder[0]).toBeLessThan(
+      d.revokeEvent.mock.invocationCallOrder[0],
+    )
     const event = d.insertEvent.mock.calls[0][2]
     expect(event).toMatchObject({
       item_id: 'new1',

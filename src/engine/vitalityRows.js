@@ -78,15 +78,15 @@ export function buildVitalityRow(
     metricsMissing = Boolean(item?.metricsMissing)
   }
   const repost = item?.repost || cdpStatus?.repost || null
-  const diagnostic =
+  const base =
     statusKey === 'onsale'
-      ? repost
-        ? { key: 'repost', label: '重发观察' }
-        : diagnoseItem(
-            { ...item, createTime, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
-            { ctr, ctrLow, today },
-          )
+      ? diagnoseItem(
+          { ...item, createTime, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
+          { ctr, ctrLow, today },
+        )
       : null
+  // 重发观察只替代「新品观察」，成交中/点击率偏低等真实诊断保留
+  const diagnostic = base && repost && base.key === 'new' ? { key: 'repost', label: '重发观察' } : base
   const statusLabel = statusKey === 'sold' ? event?.data?.status || '售出' : cdpStatus?.label || '—'
   const stageTime = statusKey === 'onsale' ? createTime || null : lifecycle.terminalTime || null
   const stageDays =

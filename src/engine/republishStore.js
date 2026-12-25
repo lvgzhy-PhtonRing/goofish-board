@@ -170,7 +170,11 @@ export function createRepublishStore({ readState, writeState, readVitality, read
         continue
       }
       if (vetoes[itemId] || incomplete[itemId]) {
-        const reason = item.protectionReason || 'METRICS_INCOMPLETE'
+        let reason = item.protectionReason || 'METRICS_INCOMPLETE'
+        // 已改判为重发的新商品：新品保护不再改写重发血缘的保护原因
+        if (reason === 'NEW_LISTING' && row.lineageId && row.lineageId !== itemId) {
+          reason = row.protectionReason || 'WAITING_NEW_LISTING_DATA'
+        }
         const newStatus = reason === 'ROUND_LIMIT' ? 'ARCHIVED' : 'PROTECTED'
         if (row.status !== newStatus || row.protectionReason !== reason) {
           log(state, {
@@ -421,8 +425,14 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       const key = row.diagnosticKey || row.itemId
       if (key && !protectedMap.has(key)) protectedMap.set(key, row)
     }
+    // 改判为重发的新商品：血缘行优先于诊断行，避免继续显示「新品保护」
+    const repostLineageIds = new Set(
+      stored
+        .filter((row) => row.status === 'PROTECTED' && row.lineageId && row.lineageId !== row.itemId)
+        .map((row) => row.itemId),
+    )
     for (const row of bucket('PROTECTED')) {
-      if (!protectedMap.has(row.itemId)) protectedMap.set(row.itemId, row)
+      if (!protectedMap.has(row.itemId) || repostLineageIds.has(row.itemId)) protectedMap.set(row.itemId, row)
     }
     for (const row of diagnosed.healthy || []) {
       const key = row.diagnosticKey || row.itemId
@@ -473,6 +483,7 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       unjudged: (diagnosed.unjudged || []).map((row) => apiRow(row)),
       ctr_lines: lines,
       pool_statuses: Object.fromEntries(stored.map((row) => [row.itemId, row.status])),
+      pool_rounds: Object.fromEntries(stored.map((row) => [row.itemId, row.republishRound || 0])),
       top_action_queue: queue.slice(0, 4),
       queue,
       retesting,
@@ -485,7 +496,8 @@ export function createRepublishStore({ readState, writeState, readVitality, read
         ...new Set(
           state.logs
             .filter((entry) => entry.action === 'NEW_LISTING' && !entry.data?.changedToRepost)
-            .map((entry) => String(entry.itemId)),
+            .map((entry) => String(entry.itemId || '').trim())
+            .filter(Boolean),
         ),
       ],
     }

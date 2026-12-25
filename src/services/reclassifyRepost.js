@@ -1,7 +1,7 @@
 import { fetchEvents, insertEvent, revokeEvent } from './automationApi.js'
 
 /**
- * 把「误判为新品上架」的记录改成重发：撤销原 discovered 事件，写入 repost 事件。
+ * 把「误判为新品上架」的记录改成重发：先写入 repost 事件，再撤销原 discovered 事件。
  * 没有 discovered 事件时只写 repost，不报错。
  */
 export async function reclassifyRepost({
@@ -24,11 +24,6 @@ export async function reclassifyRepost({
       event.status !== 'revoked',
   )
   let revokedId = null
-  if (discovered?.id) {
-    await api.revokeEvent(config, session, discovered.id, onSession)
-    revokedId = String(discovered.id)
-  }
-
   const at = now instanceof Date ? now : new Date(now)
   const repostEvent = {
     item_id: newId,
@@ -46,6 +41,11 @@ export async function reclassifyRepost({
       confirmedBy: 'user',
     },
   }
+  // 先写 repost 再撤销 discovered：中途失败最多重复而非两个事件都缺失
   await api.insertEvent(config, session, repostEvent, onSession)
+  if (discovered?.id) {
+    await api.revokeEvent(config, session, discovered.id, onSession)
+    revokedId = String(discovered.id)
+  }
   return { revokedId, repostEvent }
 }

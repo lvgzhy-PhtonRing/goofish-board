@@ -77,6 +77,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     const newId = String(event?.item_id || '')
     if (!newId) continue
     const oldItemId = String(event?.data?.oldItemId || event?.data?.matched || '')
+    if (oldItemId && oldItemId === newId) continue
     const prev = repostNewIds.get(newId)
     if (!prev || isNewer(event, { occurred_at: prev.occurredAt })) {
       repostNewIds.set(newId, { oldItemId, occurredAt: String(event.occurred_at || '') })
