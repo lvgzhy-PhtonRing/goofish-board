@@ -34,7 +34,7 @@ export async function reclassifyRepost({
         data[key] = String(meta[key] || '')
       }
     }
-    Object.assign(data, { oldItemId: oldId, matched: oldId, source: 'user' })
+    Object.assign(data, { oldItemId: oldId, matched: oldId, source: 'user', score: 1, confirmedBy: 'user' })
     const patch = { type: 'repost', occurred_at: at.toISOString(), data }
     await api.updateEvent(config, session, discovered.id, patch, onSession)
     return { updatedId: String(discovered.id), repostEvent: { ...patch, item_id: newId } }
@@ -52,6 +52,8 @@ export async function reclassifyRepost({
       source: 'user',
       matched: oldId,
       oldItemId: oldId,
+      score: 1,
+      confirmedBy: 'user',
     },
   }
   await api.insertEvent(config, session, repostEvent, onSession)

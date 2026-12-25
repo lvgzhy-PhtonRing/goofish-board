@@ -41,6 +41,8 @@ describe('reclassifyRepost', () => {
       oldItemId: 'old1',
       matched: 'old1',
       source: 'user',
+      score: 1,
+      confirmedBy: 'user',
     })
     expect(patch.dedupe_key).toBeUndefined()
   })
@@ -70,7 +72,7 @@ describe('reclassifyRepost', () => {
       item_id: 'new3',
       type: 'repost',
       occurred_at: '2026-12-25T02:00:00.000Z',
-      data: { oldItemId: 'old3', matched: 'old3', source: 'user', title: 'T', price: '88' },
+      data: { oldItemId: 'old3', matched: 'old3', source: 'user', title: 'T', price: '88', score: 1 },
     })
   })
 
