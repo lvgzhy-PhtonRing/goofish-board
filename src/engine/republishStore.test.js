@@ -1009,17 +1009,11 @@ describe('additional boundary cases', () => {
 })
 
 describe('reclassifyAsRepost', () => {
-  it('turns a confirmed new listing into a repost and drops it from new_listing_ids', async () => {
+  it('turns a confirmed new listing into a repost', async () => {
     const { store, backend } = setup(NOW, [])
     await store.confirmNewListing('new-1', { title: '新', price: '100' }, NOW)
-
-    const before = await store.getDashboard(NOW)
-    expect(before.new_listing_ids).toContain('new-1')
-
     await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
 
-    const after = await store.getDashboard(NOW)
-    expect(after.new_listing_ids).not.toContain('new-1')
     expect(pool(backend)['new-1'].status).toBe('PROTECTED')
     expect(pool(backend)['new-1'].lineageId).toBe('old-1')
     expect(pool(backend)['old-1'].status).toBe('REPOSTED')
@@ -1068,28 +1062,5 @@ describe('reclassifyAsRepost', () => {
 
     const dashboard = await store.getDashboard(NOW)
     expect(dashboard.pool_rounds['new-1']).toBe(1)
-  })
-
-  it('ignores NEW_LISTING logs without an item id', async () => {
-    const initial = {
-      pool: {},
-      logs: [
-        {
-          logId: 1,
-          relatedItemId: null,
-          title: '',
-          repostRound: 0,
-          action: 'NEW_LISTING',
-          createdAt: '',
-          remark: '',
-          data: {},
-        },
-      ],
-      nextLogId: 2,
-    }
-    const { store } = setup(NOW, [], { initial })
-
-    const dashboard = await store.getDashboard(NOW)
-    expect(dashboard.new_listing_ids).toEqual([])
   })
 })

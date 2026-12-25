@@ -492,14 +492,6 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       archived,
       protected: protectedList,
       capacity_waitlist: waitlist,
-      new_listing_ids: [
-        ...new Set(
-          state.logs
-            .filter((entry) => entry.action === 'NEW_LISTING' && !entry.data?.changedToRepost)
-            .map((entry) => String(entry.itemId || '').trim())
-            .filter(Boolean),
-        ),
-      ],
     }
   }
 
