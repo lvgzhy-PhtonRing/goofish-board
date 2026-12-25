@@ -345,7 +345,13 @@ async function submitRepostLink() {
 
 watch(
   () => [props.open, props.itemId],
-  () => void load(),
+  () => {
+    // 切换商品/重新打开时清空重发关联面板，避免把上一件商品的选中项带过来
+    repostOpen.value = false
+    repostKeyword.value = ''
+    repostNewId.value = ''
+    void load()
+  },
   { immediate: true },
 )
 </script>
@@ -479,6 +485,7 @@ watch(
             >
               <i class="fa-solid fa-right-left mr-1" />{{ busy ? '提交中…' : '确认关联' }}
             </button>
+            <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
           </template>
         </section>
 
