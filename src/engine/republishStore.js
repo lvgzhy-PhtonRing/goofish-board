@@ -481,6 +481,13 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       archived,
       protected: protectedList,
       capacity_waitlist: waitlist,
+      new_listing_ids: [
+        ...new Set(
+          state.logs
+            .filter((entry) => entry.action === 'NEW_LISTING' && !entry.data?.changedToRepost)
+            .map((entry) => String(entry.itemId)),
+        ),
+      ],
     }
   }
 
@@ -635,6 +642,11 @@ export function createRepublishStore({ readState, writeState, readVitality, read
       })
       return apiRow(state.pool[id])
     })
+  }
+
+  /** 把已确认成新品上架的记录改判为重发（复用 recordRepost 的合并语义）。 */
+  async function reclassifyAsRepost(newItemId, oldItemId, extra = {}, now = new Date()) {
+    return recordRepost(oldItemId, newItemId, { extra, confirmMerge: true }, now)
   }
 
   /**
@@ -1030,6 +1042,7 @@ export function createRepublishStore({ readState, writeState, readVitality, read
     getDashboard,
     startOptimization,
     confirmNewListing,
+    reclassifyAsRepost,
     recordRepost,
     confirmCdpRepost,
     confirmOffline,

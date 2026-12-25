@@ -1007,3 +1007,33 @@ describe('additional boundary cases', () => {
     expect(dashboard.archived.some((row) => row.itemId === 'new-id' && row.overLimit)).toBe(true)
   })
 })
+
+describe('reclassifyAsRepost', () => {
+  it('turns a confirmed new listing into a repost and drops it from new_listing_ids', async () => {
+    const { store, backend } = setup(NOW, [])
+    await store.confirmNewListing('new-1', { title: '新', price: '100' }, NOW)
+
+    const before = await store.getDashboard(NOW)
+    expect(before.new_listing_ids).toContain('new-1')
+
+    await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
+
+    const after = await store.getDashboard(NOW)
+    expect(after.new_listing_ids).not.toContain('new-1')
+    expect(pool(backend)['new-1'].status).toBe('PROTECTED')
+    expect(pool(backend)['new-1'].lineageId).toBe('old-1')
+    expect(pool(backend)['old-1'].status).toBe('REPOSTED')
+
+    const log = logs(backend).find((entry) => entry.action === 'NEW_LISTING' && entry.itemId === 'new-1')
+    expect(log.data.changedToRepost).toBe(true)
+    expect(log.remark).toContain('已改为重发')
+  })
+
+  it('is idempotent for the same pair', async () => {
+    const { store, backend } = setup(NOW, [])
+    await store.confirmNewListing('new-1', {}, NOW)
+    await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
+    await store.reclassifyAsRepost('new-1', 'old-1', {}, NOW)
+    expect(logs(backend).filter((entry) => entry.action === 'REPOST')).toHaveLength(1)
+  })
+})
