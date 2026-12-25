@@ -11,7 +11,8 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   base: '/goofish-board/',
   test: {
-    exclude: [...defaultExclude],
+    // 本地 .worktrees/ 里是同一套测试的副本，排除后避免重复计数
+    exclude: [...defaultExclude, '**/.worktrees/**'],
   },
   build: {
     rollupOptions: {
