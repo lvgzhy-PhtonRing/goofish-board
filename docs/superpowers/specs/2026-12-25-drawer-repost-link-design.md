@@ -100,6 +100,7 @@
 
 - 保留 `data.title / price / picUrl / createTime`（描述的是新商品自身）。
 - **不修改 `dedupe_key`**：仍保留 `discovered:<新ID>`，既避免同一商品日后再次被登记为「上新」，也让重复改写幂等。
+- 约定：改写后的行 `type='repost'`，但 `dedupe_key` 仍是 `discovered:<新ID>`（刻意保留）。**不要按 `dedupe_key` 前缀判断事件类型**，一律看 `type`。
 - 同时更新 `updated_at`（沿用 `revokeEvent` 的写法）。
 - 缺少新旧 ID 时抛错。
 
@@ -116,7 +117,7 @@ export function eventDay(event) {
 }
 ```
 
-- 影响：趋势「重发 N 件」、趋势事件日标记；看板写入的 repost 事件本来就没有 `data.createTime`，行为不变。
+- 影响：历史上带 `data.createTime` 的 `repost` 事件（看板确认重发时写入、或本次改写保留的字段）在趋势/归档里的归属日会从「商品上架日」变为「确认记录日」——这正是本次想要的效果，但属于对既有数据的分桶变化，已知并接受。抽屉的「重发血缘」切换日单独优先 `data.createTime`，因此曲线仍按新商品真实上架日显示。
 - `ProductDrawer` 的重发血缘切换日改为优先 `data.createTime`（新商品真实上架日），缺失时退回 `eventDay(event)`，保持曲线归属准确。
 
 ### 6. 判定为下架（`markOffline` 新服务）
@@ -176,5 +177,5 @@ PATCH goofish_events?id=eq.<id>  { status: 'revoked', updated_at }
 |---|---|
 | 撤销售出会丢平台订单痕迹 | 大王陛下已选 B；趋势/归档里那笔售出不再显示。平台后台数据不受影响 |
 | 新商品在重发池中已归档/已重发 | 看板同步报错并中止，事件不改；提示改用重发看板人工流程 |
-| 重发日归属改变 | 仅影响带 `data.createTime` 的 repost 事件；看板写入的事件无此字段，行为不变 |
+| 重发日归属改变 | 带 `data.createTime` 的 repost 事件（看板写入的、以及本次改写保留的）归属日变为「确认记录日」；属既有数据分桶变化，已知并接受 |
 | 组件无自动化测试 | 仓库无 Vue 测试环境，抽屉交互只由 `npm run build` 覆盖 |

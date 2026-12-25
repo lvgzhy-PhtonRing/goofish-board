@@ -33,6 +33,7 @@ const store = createRepublishStore(cloud)
 const repostOpen = ref(false)
 const repostKeyword = ref('')
 const repostNewId = ref('')
+const oldRound = ref(0)
 
 const loading = ref(false)
 const error = ref('')
@@ -270,7 +271,7 @@ async function markSold() {
 async function markOffline() {
   if (busy.value) return
   const label = item.value?.title || props.itemId
-  if (!window.confirm(`确认将「${label}」判定为下架？将撤销该商品的售出记录，商品回到「下架」。`)) return
+  if (!window.confirm(`确认将「${label}」判定为下架？将撤销该商品的售出记录，商品回到「下架」或「已重发」。`)) return
   busy.value = true
   error.value = ''
   try {
@@ -289,10 +290,24 @@ async function markOffline() {
   }
 }
 
+// 只读取看板池里的重发轮次，用于关联前的轮次上限提示
+async function loadOldRound() {
+  const oldId = String(props.itemId || '')
+  oldRound.value = 0
+  if (!oldId) return
+  try {
+    const { payload } = await cloud.readState()
+    oldRound.value = Number(payload?.pool?.[oldId]?.republishRound || 0)
+  } catch {
+    oldRound.value = 0
+  }
+}
+
 function toggleRepost() {
   repostOpen.value = !repostOpen.value
   repostKeyword.value = ''
   repostNewId.value = ''
+  if (repostOpen.value) void loadOldRound()
 }
 
 async function submitRepostLink() {
@@ -350,6 +365,7 @@ watch(
     repostOpen.value = false
     repostKeyword.value = ''
     repostNewId.value = ''
+    oldRound.value = 0
     void load()
   },
   { immediate: true },
@@ -478,6 +494,9 @@ watch(
                 {{ candidate.itemId }} {{ candidate.title || '（无标题）' }}{{ candidate.price ? ` · ¥${candidate.price}` : '' }}{{ candidate.createTime ? ` · 上架 ${formatDateBj(candidate.createTime)}` : '' }}
               </option>
             </select>
+            <p v-if="oldRound >= 1" class="mt-2 text-xs text-amber-700">
+              该商品已完成 {{ oldRound }} 轮重发，确认后新商品将直接进入归档（两轮上限）。
+            </p>
             <button
               class="btn btn-primary btn-sm mt-2"
               :disabled="!repostSelected || busy"

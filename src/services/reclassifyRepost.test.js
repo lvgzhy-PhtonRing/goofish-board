@@ -82,7 +82,32 @@ describe('reclassifyRepost', () => {
       config: {}, session: {}, newItemId: 'new4', oldItemId: 'old4', now: NOW, deps: d,
     })
     expect(out.updatedId).toBeNull()
+    expect(d.updateEvent).not.toHaveBeenCalled()
     expect(d.insertEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the detector score when rewriting', async () => {
+    const d = deps([
+      { id: 'e10', type: 'discovered', item_id: 'new6', status: 'active', data: { score: 0.72 } },
+    ])
+    await reclassifyRepost({
+      config: {}, session: {}, newItemId: 'new6', oldItemId: 'old6', now: NOW, deps: d,
+    })
+    const patch = d.updateEvent.mock.calls[0][3]
+    expect(patch.data.score).toBe(0.72)
+    expect(patch.data.confirmedBy).toBe('user')
+  })
+
+  it('reuses an existing active repost instead of inserting again', async () => {
+    const d = deps([
+      { id: 'r1', type: 'repost', item_id: 'new5', status: 'active', data: { oldItemId: 'old5' } },
+    ])
+    const out = await reclassifyRepost({
+      config: {}, session: {}, newItemId: 'new5', oldItemId: 'old5', now: NOW, deps: d,
+    })
+    expect(out.updatedId).toBeNull()
+    expect(d.insertEvent).not.toHaveBeenCalled()
+    expect(out.repostEvent.id).toBe('r1')
   })
 
   it('rejects empty ids', async () => {
