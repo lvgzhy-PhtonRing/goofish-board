@@ -3,9 +3,11 @@ import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { createCloudStore } from '../../services/cloudState.js'
 import { createRepublishStore } from '../../engine/republishStore.js'
 import { lineReasonText } from '../../engine/ctrThreshold.js'
-import { fetchShopStatus, insertEvent } from '../../services/automationApi.js'
+import { fetchEvents, fetchShopStatus, insertEvent } from '../../services/automationApi.js'
 import { loadRow } from '../../services/supabaseClient.js'
 import { sourceMeta } from '../../services/dataSources.js'
+import { mergeCandidateOptions } from '../../services/pendingCandidates.js'
+import { reclassifyRepost } from '../../services/reclassifyRepost.js'
 import { formatDateTime as formatDateTimeBj, formatDate as formatDateBj } from '../../services/beijingTime.js'
 import ProductThumb from '../../components/ProductThumb.vue'
 import DataSourceBar from '../../components/DataSourceBar.vue'
@@ -44,6 +46,10 @@ const manualError = ref('')
 const manualKeyword = ref('')
 const manualDate = ref('')
 const manualItems = ref([])
+const reclassifyTarget = ref(null)
+const reclassifyOldId = ref('')
+const reclassifyKeyword = ref('')
+const reclassifyCandidates = ref([])
 
 let clockTimer
 let toastTimer
@@ -106,6 +112,28 @@ const poolStatusById = computed(() => {
   }
   for (const row of dashboard.value?.offlined || []) map.set(String(row.itemId), '下架区')
   return map
+})
+
+// 日志层面「尚未改判」的上新记录；改判按钮还要叠加在池保护状态判断
+const newListingIds = computed(() => new Set(dashboard.value?.new_listing_ids || []))
+
+function canReclassify(item) {
+  const itemId = String(item?.itemId || '')
+  if (!itemId || !newListingIds.value.has(itemId)) return false
+  return dashboard.value?.pool_statuses?.[itemId] === 'PROTECTED'
+}
+
+const reclassifyOptions = computed(() => {
+  if (!reclassifyTarget.value) return []
+  const rows = mergeCandidateOptions({ item_id: reclassifyTarget.value.itemId }, reclassifyCandidates.value)
+  const keyword = String(reclassifyKeyword.value || '').trim().toLowerCase()
+  if (!keyword) return rows.slice(0, 100)
+  return rows
+    .filter((candidate) => {
+      const title = candidate.title.toLowerCase()
+      return title.includes(keyword) || candidate.itemId.includes(keyword)
+    })
+    .slice(0, 100)
 })
 
 const manualFiltered = computed(() => {
@@ -213,6 +241,84 @@ async function loadManualItems() {
   } finally {
     manualLoading.value = false
   }
+}
+
+async function loadReclassifyCandidates() {
+  try {
+    const [{ payload }, events] = await Promise.all([
+      loadRow(props.config, 'goofish_vitality', props.session, {
+        onSession: props.onSession || undefined,
+      }),
+      fetchEvents(props.config, props.session, props.onSession || undefined).catch(() => []),
+    ])
+    const rows = []
+    const seen = new Set()
+    const add = (itemId, title, price, createTime, picUrl) => {
+      const id = String(itemId || '').trim()
+      if (!id || seen.has(id)) return
+      seen.add(id)
+      rows.push({
+        itemId: id,
+        title: String(title || ''),
+        price: String(price || ''),
+        createTime: String(createTime || ''),
+        picUrl: String(picUrl || ''),
+      })
+    }
+    for (const event of events || []) {
+      if (!['offline', 'sold'].includes(event.type)) continue
+      const data = event.data || {}
+      add(event.item_id, data.title, data.price || data.amount, data.createTime, data.picUrl)
+    }
+    for (const item of payload?.vitality || []) {
+      add(item.itemId, item.title, item.price, item.createTime, item.picUrl)
+    }
+    reclassifyCandidates.value = rows
+  } catch {
+    reclassifyCandidates.value = []
+  }
+}
+
+function closeReclassify() {
+  reclassifyTarget.value = null
+  reclassifyOldId.value = ''
+  reclassifyKeyword.value = ''
+}
+
+async function openReclassify(item) {
+  reclassifyTarget.value = item
+  reclassifyOldId.value = ''
+  reclassifyKeyword.value = ''
+  reclassifyCandidates.value = []
+  await loadReclassifyCandidates()
+}
+
+async function confirmReclassify() {
+  const item = reclassifyTarget.value
+  if (!item) return
+  const newId = String(item.itemId || '')
+  const oldId = String(reclassifyOldId.value || '')
+  if (!oldId) {
+    toast('请选择要关联的旧商品', 'danger')
+    return
+  }
+  const ok = await runAction(
+    `reclassify:${newId}`,
+    async () => {
+      await store.reclassifyAsRepost(newId, oldId, {}, new Date())
+      await reclassifyRepost({
+        config: props.config,
+        session: props.session,
+        onSession: props.onSession || undefined,
+        newItemId: newId,
+        oldItemId: oldId,
+        meta: { title: item.title, price: item.price, createTime: item.createTime, picUrl: item.picUrl },
+      })
+    },
+    '已改判为重发',
+  )
+  if (!ok) return
+  closeReclassify()
 }
 
 async function openManualOffline() {
@@ -884,8 +990,51 @@ onUnmounted(() => {
               {{ reasonText[item.protectionReason] || item.protectionReason || '数据不足' }}
             </span>
             <p v-if="item.advice" class="text-xs text-gray-600 sm:max-w-[40%]">{{ item.advice }}</p>
+            <button
+              v-if="canReclassify(item)"
+              class="btn btn-outline btn-sm"
+              :disabled="!!actionKey"
+              @click="openReclassify(item)"
+            >
+              <i class="fa-solid fa-right-left" />改判为重发
+            </button>
           </div>
           <div v-if="!dashboard?.protected.length" class="py-10 text-center text-sm text-gray-500">暂无保护项</div>
+        </div>
+
+        <div v-if="reclassifyTarget" class="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-sm font-bold text-gray-800">
+              <i class="fa-solid fa-right-left mr-1 text-amber-600" />改判「{{ reclassifyTarget.title || reclassifyTarget.itemId }}」为重发
+            </p>
+            <p class="font-mono text-[10px] text-gray-400">新商品 ID {{ reclassifyTarget.itemId }}</p>
+          </div>
+          <p class="mt-1 text-xs text-gray-600">
+            将撤销原「新品上架」记录，改记为关联到所选旧商品的重发。
+          </p>
+          <input
+            v-model="reclassifyKeyword"
+            class="apple-input mt-2 text-xs"
+            placeholder="搜索旧商品标题或 ID"
+          />
+          <select v-model="reclassifyOldId" class="apple-input mt-2 text-xs">
+            <option value="">选择要关联的旧商品</option>
+            <option v-for="candidate in reclassifyOptions" :key="candidate.itemId" :value="candidate.itemId">
+              {{ candidate.title || candidate.itemId }} · ¥{{ candidate.price }}
+            </option>
+          </select>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button class="btn btn-primary btn-sm" :disabled="!reclassifyOldId || !!actionKey" @click="confirmReclassify">
+              <i
+                class="fa-solid"
+                :class="actionKey === `reclassify:${reclassifyTarget.itemId}` ? 'fa-circle-notch animate-spin' : 'fa-check'"
+              />
+              确认改判
+            </button>
+            <button class="btn btn-outline btn-sm" :disabled="!!actionKey" @click="closeReclassify">
+              <i class="fa-solid fa-xmark" />取消
+            </button>
+          </div>
         </div>
       </div>
     </section>
