@@ -77,12 +77,15 @@ export function buildVitalityRow(
     ctr = exposure !== null && exposure > 0 && views !== null ? (views / exposure) * 100 : null
     metricsMissing = Boolean(item?.metricsMissing)
   }
+  const repost = item?.repost || cdpStatus?.repost || null
   const diagnostic =
     statusKey === 'onsale'
-      ? diagnoseItem(
-          { ...item, createTime, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
-          { ctr, ctrLow, today },
-        )
+      ? repost
+        ? { key: 'repost', label: '重发观察' }
+        : diagnoseItem(
+            { ...item, createTime, metricsMissing, exposure: exposureRaw, viewCount: viewRaw },
+            { ctr, ctrLow, today },
+          )
       : null
   const statusLabel = statusKey === 'sold' ? event?.data?.status || '售出' : cdpStatus?.label || '—'
   const stageTime = statusKey === 'onsale' ? createTime || null : lifecycle.terminalTime || null
@@ -94,6 +97,7 @@ export function buildVitalityRow(
     itemId,
     createTime,
     cdpStatus,
+    repost,
     exposure: exposureRaw,
     viewCount: viewRaw,
     ctr,

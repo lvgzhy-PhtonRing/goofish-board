@@ -271,3 +271,26 @@ describe('手动判定售出', () => {
     expect(result.statusById.get('x').event.data.source).toBe('user')
   })
 })
+
+describe('重发新 ID', () => {
+  it('marks a reposted new CDP item instead of treating it as a new capture', () => {
+    const result = buildVitalityStatus([item('a')], shopStatus(['new1', 'a']), [
+      { item_id: 'new1', type: 'repost', occurred_at: '2026-12-24T10:00:00+08:00', data: { oldItemId: 'old1', matched: 'old1' } },
+    ])
+    const row = result.newCdpItems.find((entry) => entry.itemId === 'new1')
+    expect(row.repost).toEqual({ oldItemId: 'old1', at: '2026-12-24T10:00:00+08:00' })
+    expect(result.repostNewIds.get('new1')).toEqual({ oldItemId: 'old1', occurredAt: '2026-12-24T10:00:00+08:00' })
+  })
+
+  it('marks an already exported reposted item on the onsale status', () => {
+    const result = buildVitalityStatus([item('new1')], shopStatus(['new1']), [
+      { item_id: 'new1', type: 'repost', occurred_at: '2026-12-24T10:00:00+08:00', data: { oldItemId: 'old1' } },
+    ])
+    expect(result.statusById.get('new1').repost).toEqual({ oldItemId: 'old1', at: '2026-12-24T10:00:00+08:00' })
+  })
+
+  it('leaves ordinary new CDP items with repost = null', () => {
+    const result = buildVitalityStatus([item('a')], shopStatus(['new2', 'a']), [])
+    expect(result.newCdpItems.find((entry) => entry.itemId === 'new2').repost).toBeNull()
+  })
+})

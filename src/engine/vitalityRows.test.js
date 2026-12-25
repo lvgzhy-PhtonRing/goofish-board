@@ -317,3 +317,19 @@ describe('vitalityCellTitle', () => {
     expect(vitalityCellTitle({ title: 'T' }, { key: 'title' })).toBe('T')
   })
 })
+
+it('shows 重发观察 instead of 新品观察 for a reposted item', () => {
+  const row = buildVitalityRow(
+    { itemId: 'n1', createTime: '2026-12-24 10:00:00', repost: { oldItemId: 'o1', at: '2026-12-24T10:00:00+08:00' } },
+    { statusById: new Map([['n1', { key: 'onsale', label: '在售', repost: { oldItemId: 'o1', at: '2026-12-24T10:00:00+08:00' } }]]), today: new Date('2026-12-25T00:00:00+08:00') },
+  )
+  expect(row.diagnostic).toEqual({ key: 'repost', label: '重发观察' })
+})
+
+it('carries repost from the onsale status onto an already exported base row', () => {
+  const row = buildVitalityRow(
+    { itemId: 'b1', createTime: '2026-12-24 10:00:00' },
+    { statusById: new Map([['b1', { key: 'onsale', label: '在售', repost: { oldItemId: 'o1', at: '2026-12-24T10:00:00+08:00' } }]]), today: new Date('2026-12-25T00:00:00+08:00') },
+  )
+  expect(row.repost).toEqual({ oldItemId: 'o1', at: '2026-12-24T10:00:00+08:00' })
+})

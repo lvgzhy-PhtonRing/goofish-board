@@ -70,6 +70,19 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     if (oldId && oldId !== String(event?.item_id || '')) repostedOldIds.add(oldId)
   }
 
+  // 重发的新商品 ID：仍在售，但不应再显示成「新品」
+  const repostNewIds = new Map()
+  for (const event of events || []) {
+    if (event?.type !== 'repost') continue
+    const newId = String(event?.item_id || '')
+    if (!newId) continue
+    const oldItemId = String(event?.data?.oldItemId || event?.data?.matched || '')
+    const prev = repostNewIds.get(newId)
+    if (!prev || isNewer(event, { occurred_at: prev.occurredAt })) {
+      repostNewIds.set(newId, { oldItemId, occurredAt: String(event.occurred_at || '') })
+    }
+  }
+
   const manualSoldById = new Map()
   for (const event of events || []) {
     if (event?.type !== 'sold') continue
@@ -89,7 +102,12 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
       continue
     }
     if (onSaleIds.has(itemId)) {
-      statusById.set(itemId, { key: 'onsale', label: '在售' })
+      const repost = repostNewIds.get(itemId)
+      statusById.set(itemId, {
+        key: 'onsale',
+        label: '在售',
+        repost: repost ? { oldItemId: repost.oldItemId, at: repost.occurredAt } : null,
+      })
       continue
     }
     const event = eventById.get(itemId)
@@ -173,6 +191,10 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
         createTime: item.createTime || '',
         picUrl: item.picUrl || meta.picUrl || '',
         newCapture: true,
+        repost: (() => {
+          const repost = repostNewIds.get(itemId)
+          return repost ? { oldItemId: repost.oldItemId, at: repost.occurredAt } : null
+        })(),
         cdpStatus: { key: 'onsale', label: '在售' },
       })
     }
@@ -211,6 +233,7 @@ export function buildVitalityStatus(items = [], shopStatus = null, events = []) 
     offlineExtras,
     soldExtras,
     repostedOldIds,
+    repostNewIds,
     newCdpItems,
     newCdpCount: newCdpItems.length,
   }

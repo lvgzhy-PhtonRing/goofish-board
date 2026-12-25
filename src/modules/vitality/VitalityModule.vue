@@ -257,6 +257,7 @@ const DIAGNOSTIC_TONE = {
   low_exposure: 'bg-amber-50 text-amber-800',
   no_traffic: 'bg-rose-50 text-rose-700',
   new: 'bg-gray-100 text-gray-600',
+  repost: 'bg-indigo-100 text-indigo-700',
   normal: 'bg-gray-100 text-gray-500',
 }
 
@@ -323,6 +324,7 @@ watch(
           <option value="">全部诊断</option>
           <option value="selling">成交中</option>
           <option value="new">新品观察</option>
+          <option value="repost">重发观察</option>
           <option value="no_traffic">7天无曝光</option>
           <option value="inquiry">有询单未成交</option>
           <option value="low_ctr">点击率偏低</option>
@@ -408,7 +410,10 @@ watch(
                     <ProductThumb :item-id="item.itemId" :pic-url="item.picUrl" :base="config.supabaseUrl" :size="28" />
                     <div class="min-w-0">
                       <span class="block max-w-[240px] truncate">{{ cellValue(item, column) }}</span>
-                      <span v-if="item.newCapture" class="block text-[10px] text-sky-600">
+                      <span v-if="item.repost" class="block text-[10px] text-indigo-600">
+                        重发上架 · 原 ID {{ item.repost.oldItemId || '未知' }}
+                      </span>
+                      <span v-else-if="item.newCapture" class="block text-[10px] text-sky-600">
                         上新商品未抓取数据，Excel 导入后补齐（通常 1–2 天延迟）
                       </span>
                     </div>
