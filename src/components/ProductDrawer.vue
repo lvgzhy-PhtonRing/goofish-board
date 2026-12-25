@@ -4,6 +4,7 @@ import { fetchEvents, fetchShopStatus, fetchSnapshotSeries, insertEvent } from '
 import { loadRow } from '../services/supabaseClient.js'
 import { buildManualSoldEvent, eventDay, toDay } from '../services/events.js'
 import { buildVitalityStatus, canMarkSold } from '../services/vitalityStatus.js'
+import { revokeSoldEvents } from '../services/markOffline.js'
 import { formatDate as formatDateBj, formatDateTime as formatDateTimeBj } from '../services/beijingTime.js'
 import { itemDailySeries } from '../engine/itemDaily.js'
 import ProductThumb from './ProductThumb.vue'
@@ -44,6 +45,7 @@ const itemStatus = computed(() => {
 })
 
 const markable = computed(() => canMarkSold(itemStatus.value))
+const offlineMarkable = computed(() => itemStatus.value?.key === 'sold')
 
 function dailyValue(value) {
   return value === null || value === undefined ? '—' : String(Math.round(value))
@@ -224,6 +226,28 @@ async function markSold() {
   }
 }
 
+async function markOffline() {
+  if (busy.value) return
+  const label = item.value?.title || props.itemId
+  if (!window.confirm(`确认将「${label}」判定为下架？将撤销该商品的售出记录，商品回到「下架」。`)) return
+  busy.value = true
+  error.value = ''
+  try {
+    await revokeSoldEvents({
+      config: props.config,
+      session: props.session,
+      onSession: props.onSession || undefined,
+      itemId: props.itemId,
+    })
+    await load()
+    emit('changed')
+  } catch (err) {
+    error.value = err?.message || '判定下架失败'
+  } finally {
+    busy.value = false
+  }
+}
+
 watch(
   () => [props.open, props.itemId],
   () => void load(),
@@ -244,6 +268,14 @@ watch(
             @click="markSold"
           >
             {{ busy ? '提交中…' : '判定为售出' }}
+          </button>
+          <button
+            v-if="offlineMarkable"
+            class="btn btn-danger btn-sm"
+            :disabled="busy"
+            @click="markOffline"
+          >
+            {{ busy ? '提交中…' : '判定为下架' }}
           </button>
           <button class="btn btn-outline btn-sm" @click="emit('close')">关闭</button>
         </div>
