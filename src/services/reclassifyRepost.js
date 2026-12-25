@@ -1,21 +1,23 @@
-import { fetchEvents, insertEvent, revokeEvent } from './automationApi.js'
+import { fetchEvents, insertEvent, updateEvent } from './automationApi.js'
 
-/**
- * 把「误判为新品上架」的记录改成重发：先写入 repost 事件，再撤销原 discovered 事件。
- * 没有 discovered 事件时只写 repost，不报错。
- */
+// 把「误判为新品上架」的记录改成重发：就地改写该商品的 active discovered 事件
+// （type 改 repost，不改 dedupe_key，避免去重键与行内数据错位）；
+// 没有 discovered 事件时补写一条 repost，不报错。
+const META_KEYS = ['title', 'price', 'createTime', 'picUrl']
+
 export async function reclassifyRepost({
   config, session, onSession, newItemId, oldItemId, meta = {}, now = new Date(), deps = {},
 } = {}) {
   const api = {
     fetchEvents: deps.fetchEvents || fetchEvents,
-    revokeEvent: deps.revokeEvent || revokeEvent,
+    updateEvent: deps.updateEvent || updateEvent,
     insertEvent: deps.insertEvent || insertEvent,
   }
   const newId = String(newItemId || '')
   const oldId = String(oldItemId || '')
   if (!newId || !oldId) throw new Error('缺少新商品或旧商品 ID')
 
+  const at = now instanceof Date ? now : new Date(now)
   const events = await api.fetchEvents(config, session, onSession)
   const discovered = (events || []).find(
     (event) =>
@@ -23,8 +25,21 @@ export async function reclassifyRepost({
       String(event.item_id || '') === newId &&
       event.status !== 'revoked',
   )
-  let revokedId = null
-  const at = now instanceof Date ? now : new Date(now)
+
+  if (discovered) {
+    // 原 data 里缺失的展示字段用 meta 补齐，已有值一律保留
+    const data = { ...(discovered.data || {}) }
+    for (const key of META_KEYS) {
+      if (data[key] === undefined || data[key] === null || data[key] === '') {
+        data[key] = String(meta[key] || '')
+      }
+    }
+    Object.assign(data, { oldItemId: oldId, matched: oldId, source: 'user' })
+    const patch = { type: 'repost', occurred_at: at.toISOString(), data }
+    await api.updateEvent(config, session, discovered.id, patch, onSession)
+    return { updatedId: String(discovered.id), repostEvent: { ...patch, item_id: newId } }
+  }
+
   const repostEvent = {
     item_id: newId,
     type: 'repost',
@@ -32,20 +47,13 @@ export async function reclassifyRepost({
     data: {
       title: String(meta.title || ''),
       price: String(meta.price || ''),
+      picUrl: String(meta.picUrl || ''),
+      createTime: String(meta.createTime || ''),
       source: 'user',
       matched: oldId,
       oldItemId: oldId,
-      score: 1,
-      createTime: String(meta.createTime || ''),
-      picUrl: String(meta.picUrl || ''),
-      confirmedBy: 'user',
     },
   }
-  // 先写 repost 再撤销 discovered：中途失败最多重复而非两个事件都缺失
   await api.insertEvent(config, session, repostEvent, onSession)
-  if (discovered?.id) {
-    await api.revokeEvent(config, session, discovered.id, onSession)
-    revokedId = String(discovered.id)
-  }
-  return { revokedId, repostEvent }
+  return { updatedId: null, repostEvent }
 }

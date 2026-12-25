@@ -100,6 +100,19 @@ export async function revokeEvent(config, session, id, onSession) {
   )
 }
 
+export async function updateEvent(config, session, id, patch, onSession) {
+  return rest(
+    config,
+    session,
+    `goofish_events?id=eq.${encodeURIComponent(String(id || ''))}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ ...patch, updated_at: new Date().toISOString() }),
+    },
+    onSession,
+  )
+}
+
 export async function fetchEvents(config, session, onSession, limit = 1000) {
   return rest(
     config,
