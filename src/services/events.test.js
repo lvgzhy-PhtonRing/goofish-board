@@ -85,14 +85,24 @@ describe('toDay', () => {
 })
 
 describe('eventDay', () => {
-  it('prefers createTime for discovered/repost', () => {
+  it('still prefers createTime for discovered', () => {
     expect(
       eventDay({
-        type: 'repost',
+        type: 'discovered',
         occurred_at: '2026-11-30T10:00:00+08:00',
         data: { createTime: '2026-11-23 14:40:17' },
       }),
     ).toBe('2026-11-23')
+  })
+
+  it('uses occurred_at for repost even when createTime exists', () => {
+    expect(
+      eventDay({
+        type: 'repost',
+        occurred_at: '2026-12-25T10:00:00+08:00',
+        data: { createTime: '2026-11-23 14:40:17' },
+      }),
+    ).toBe('2026-12-25')
   })
 
   it('falls back to occurred_at for other types', () => {

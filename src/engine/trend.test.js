@@ -259,7 +259,8 @@ describe('buildDayEvents', () => {
 
     expect(byDay['2026-11-23'].actions).toHaveLength(1)
     expect(byDay['2026-11-23'].results).toHaveLength(1)
-    expect(byDay['2026-11-20'].actions).toHaveLength(1)
+    // 重发按记录日（occurred_at）归属，不看 createTime
+    expect(byDay['2026-11-24'].actions).toHaveLength(1)
   })
 
   it('treats relisted as a day action', () => {

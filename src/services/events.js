@@ -88,7 +88,8 @@ export function toDay(value) {
 
 export function eventDay(event) {
   const data = event?.data || {}
-  if ((event?.type === 'discovered' || event?.type === 'repost') && data.createTime) {
+  // 重发按记录日（occurred_at）归属；上新按商品实际上架日归属
+  if (event?.type === 'discovered' && data.createTime) {
     return toDay(data.createTime)
   }
   return toDay(event?.occurred_at)
